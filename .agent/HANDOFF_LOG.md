@@ -1,3 +1,4 @@
+2026-12-01 · Claude · REVIEW · PR #24 CI green on 479d866 (DPI, cmd:// and upgrade-defaults fixes); checksum-verified CI PLGX installed in the owner's KeePass for retest.
 2026-12-01 · Claude · WORKING · Owner retest: fixed cmd:// and file:// URLs being requested as host 'cmd'/'file' with the command line in the path (pre-existing), and v1.3 stored defaults overriding v1.4's (owner chose one-time adoption); 280/280 MSTest and gates green; CI rerunning on PR #24.
 2026-12-01 · Claude · REVIEW · PR #24 CI green on 3ad46e1 (DPI scaling fix); CI PLGX downloaded and checksum-verified, install waits for KeePass to close; owner retest with the new 30-entry test database pending.
 2026-12-01 · Claude · WORKING · Owner's 150% test showed first-run buttons over the privacy text; KeeFetch windows never DPI-scaled (no AutoScaleDimensions). Fixed on all seven designers, DPI-aware probe clean, 274/274 MSTest and gates green; CI rerunning on PR #24.

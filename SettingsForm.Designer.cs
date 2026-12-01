@@ -127,6 +127,7 @@ namespace KeeFetch
             errorProvider.ContainerControl = this;
 
             AcceptButton = btnSave;
+            AutoScaleDimensions = new System.Drawing.SizeF(6F, 13F);
             AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
             BackColor = System.Drawing.SystemColors.Control;
             CancelButton = btnCancel;

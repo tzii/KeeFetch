@@ -129,6 +129,7 @@ namespace KeeFetch.Settings
             layout.Controls.Add(lblIconNamePrefix, 0, 7);
             layout.Controls.Add(txtIconNamePrefix, 1, 7);
 
+            AutoScaleDimensions = new System.Drawing.SizeF(6F, 13F);
             AutoScaleMode = AutoScaleMode.Font;
             BackColor = SystemColors.Control;
             ForeColor = SystemColors.ControlText;

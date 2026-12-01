@@ -82,7 +82,7 @@ namespace KeeFetch
                 button.Name = "rdoProfile_" + profile.Id;
                 button.AccessibleName = profile.DisplayName + " profile";
                 button.AutoSize = true;
-                button.Margin = new Padding(0, 4, 0, 0);
+                button.Margin = new Padding(0, Scaled(4), 0, 0);
                 button.TabIndex = tabIndex++;
                 button.Tag = profile.Id;
                 button.Text = ProfilePresentation.ChoiceName(profile);
@@ -92,7 +92,7 @@ namespace KeeFetch
                 var detail = new Label();
                 detail.Name = "lblProfile_" + profile.Id;
                 detail.AutoSize = true;
-                detail.Margin = new Padding(DetailIndent, 2, 0, 8);
+                detail.Margin = new Padding(Scaled(DetailIndent), Scaled(2), 0, Scaled(8));
                 detail.Text = ProfilePresentation.Summary(profile.Id) + Environment.NewLine +
                     ProfilePresentation.ContactsLine(profile.Id);
 
@@ -148,6 +148,15 @@ namespace KeeFetch
             }
 
             btnConfirm.Enabled = SelectedProfileId != null;
+        }
+
+        /// <summary>
+        /// Scales a 96-DPI pixel value for controls created after the form
+        /// has auto-scaled, which WinForms does not scale for us.
+        /// </summary>
+        private int Scaled(int pixels)
+        {
+            return (int)Math.Round(pixels * CurrentAutoScaleDimensions.Height / 13F);
         }
 
         private void UpdateWrapWidths()

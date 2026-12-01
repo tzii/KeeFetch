@@ -37,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - New icons carry a modification time, so synchronizing with a copy where the same image was deleted earlier keeps them; undoing a run leaves no deletion record that would remove the same icon when it is downloaded again
 - The Custom profile's provider hint now says that every checked provider is asked for each entry
 - Screen readers read the results summary, hints and notices themselves instead of fixed captions
+- KeeFetch windows scale with Windows display scaling; at 150% the first-run buttons were drawn over the privacy text because windows kept their 100% size
 
 ## [1.3.0] - 2026-09-11
 

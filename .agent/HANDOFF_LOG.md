@@ -1,3 +1,4 @@
+2026-12-01 · Claude · WORKING · Owner's 150% test showed first-run buttons over the privacy text; KeeFetch windows never DPI-scaled (no AutoScaleDimensions). Fixed on all seven designers, DPI-aware probe clean, 274/274 MSTest and gates green; CI rerunning on PR #24.
 2026-11-26 · Claude · REVIEW · PR #24 CI green (6/6 on 7d50076) with every local gate green; awaiting owner review and merge, then tag v1.4.0.
 2026-11-26 · Claude · WORKING · PR #24 CI failed one 200% DPI containment test (results buttons overflow on a width-capped window); main actions now wrap to a second row, regression test added, 272/272 MSTest and local gates green; CI rerunning.
 2026-11-26 · Claude · WORKING · Committed the v1.4 launch polish on claude/v1-4-launch-polish with owner go-ahead and opened a PR against master; CI pending.

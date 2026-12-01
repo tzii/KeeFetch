@@ -309,7 +309,8 @@ namespace KeeFetch
             buttonLayout.SetColumnSpan(primaryActions, 1);
             buttonLayout.SetCellPosition(primaryActions, target);
             buttonLayout.SetColumnSpan(primaryActions, stacked ? 2 : 1);
-            primaryActions.Margin = new Padding(0, stacked ? 4 : 0, 0, 0);
+            primaryActions.Margin = new Padding(0,
+                stacked ? (int)Math.Round(4 * CurrentAutoScaleDimensions.Height / 13F) : 0, 0, 0);
             buttonLayout.ResumeLayout(true);
         }
 

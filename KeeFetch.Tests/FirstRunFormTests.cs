@@ -241,6 +241,43 @@ namespace KeeFetch.Tests
             }
         }
 
+        [TestMethod]
+        public void FirstRunForm_GrowsToFitTheRetiredProfileNoticeWithoutOverlap()
+        {
+            // The notice adds a bold paragraph; the window must grow so the
+            // privacy text keeps its own space above the buttons.
+            using (var form = new FirstRunForm("bulk-fast",
+                "KeeFetch 1.4 no longer offers the Fast profile. Choose a profile to continue."))
+            {
+                form.StartPosition = FormStartPosition.Manual;
+                form.Location = new System.Drawing.Point(-4000, -4000);
+                form.Show();
+                Application.DoEvents();
+
+                Control root = GetField<TableLayoutPanel>(form, "rootLayout");
+                Label disclosure = GetField<Label>(form, "lblPrivacyDisclosure");
+                LinkLabel privacyLink = GetField<LinkLabel>(form, "lnkPrivacy");
+                FlowLayoutPanel actions = GetField<FlowLayoutPanel>(form, "actionPanel");
+
+                System.Drawing.Size measured = TextRenderer.MeasureText(
+                    disclosure.Text,
+                    disclosure.Font,
+                    new System.Drawing.Size(disclosure.ClientSize.Width, int.MaxValue),
+                    TextFormatFlags.WordBreak);
+                Assert.IsTrue(measured.Height <= disclosure.ClientSize.Height,
+                    "Privacy disclosure is clipped: needs " + measured.Height +
+                    " px, has " + disclosure.ClientSize.Height + ".");
+                Assert.IsTrue(disclosure.Bottom <= privacyLink.Top &&
+                    privacyLink.Bottom <= actions.Top,
+                    "The privacy text overlaps the buttons: disclosure=" + disclosure.Bounds +
+                    ", link=" + privacyLink.Bounds + ", actions=" + actions.Bounds + ".");
+                Assert.IsTrue(actions.Bottom <= root.ClientSize.Height + 2 ||
+                    ((ScrollableControl)root).AutoScroll,
+                    "The button row is outside the window: " + actions.Bounds +
+                    " in " + root.ClientSize + ".");
+            }
+        }
+
         private static void SelectProfile(FirstRunForm form, string profileId)
         {
             Assert.IsTrue(form.SelectProfile(profileId), "Profile " + profileId + " is not offered.");

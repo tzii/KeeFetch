@@ -103,6 +103,7 @@ namespace KeeFetch.Settings
             layout.Controls.Add(lblManagedHint, 0, 4);
             layout.Controls.Add(btnResetAdvanced, 0, 5);
 
+            AutoScaleDimensions = new System.Drawing.SizeF(6F, 13F);
             AutoScaleMode = AutoScaleMode.Font;
             BackColor = SystemColors.Control;
             ForeColor = SystemColors.ControlText;

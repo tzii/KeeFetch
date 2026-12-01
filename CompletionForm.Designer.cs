@@ -176,6 +176,7 @@ namespace KeeFetch
             rootLayout.Controls.Add(buttonLayout, 0, 4);
 
             AcceptButton = btnClose;
+            AutoScaleDimensions = new System.Drawing.SizeF(6F, 13F);
             AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
             BackColor = System.Drawing.SystemColors.Control;
             CancelButton = btnClose;

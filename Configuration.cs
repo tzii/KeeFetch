@@ -25,6 +25,10 @@ namespace KeeFetch
         private bool? useThirdPartyFallbacks;
         private bool? allowSyntheticFallbacks;
         private bool? hasSeenFirstRunDisclosure;
+        private bool defaultsChecked;
+
+        // Bumped when a default changes in a way stored values must follow.
+        private const long CurrentDefaultsVersion = 1;
 
         private bool? enableDirectSiteProvider;
         private bool? enableTwentyIconsProvider;
@@ -230,27 +234,53 @@ namespace KeeFetch
         {
             get
             {
+                EnsureCurrentDefaults();
                 if (!useTitleField.HasValue)
                     useTitleField = config.GetBool(Prefix + "UseTitleField", false);
                 return useTitleField.Value;
             }
             set
             {
+                EnsureCurrentDefaults();
                 useTitleField = value;
                 config.SetBool(Prefix + "UseTitleField", value);
             }
+        }
+
+        /// <summary>
+        /// v1.3 stored every setting whenever Settings were saved, so a stored
+        /// "replace custom icons" or "guess from the title" is usually its old
+        /// default rather than a choice. Adopt the v1.4 defaults once; the
+        /// marker keeps any later choice.
+        /// </summary>
+        private void EnsureCurrentDefaults()
+        {
+            if (defaultsChecked)
+                return;
+
+            defaultsChecked = true;
+            if (config.GetLong(Prefix + "DefaultsVersion", 0) >= CurrentDefaultsVersion)
+                return;
+
+            config.SetBool(Prefix + "SkipExistingIcons", true);
+            config.SetBool(Prefix + "UseTitleField", false);
+            config.SetLong(Prefix + "DefaultsVersion", CurrentDefaultsVersion);
+            skipExistingIcons = null;
+            useTitleField = null;
         }
 
         public bool SkipExistingIcons
         {
             get
             {
+                EnsureCurrentDefaults();
                 if (!skipExistingIcons.HasValue)
                     skipExistingIcons = config.GetBool(Prefix + "SkipExistingIcons", true);
                 return skipExistingIcons.Value;
             }
             set
             {
+                EnsureCurrentDefaults();
                 skipExistingIcons = value;
                 config.SetBool(Prefix + "SkipExistingIcons", value);
             }

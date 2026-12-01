@@ -205,5 +205,53 @@ namespace KeeFetch.Tests
             var config = new Configuration(new KeePass.App.Configuration.AceCustomConfig());
             Assert.AreEqual(FetchPresetMode.Balanced, config.FetchPresetMode);
         }
+
+        [TestMethod]
+        public void Configuration_UpgradeFrom13_AdoptsTheSaferDefaultsOnce()
+        {
+            // v1.3 wrote every setting on Save, so its stored values are its
+            // old defaults rather than a choice: replace custom icons and
+            // guess from the title. The upgrade adopts the v1.4 defaults once.
+            var ace = new KeePass.App.Configuration.AceCustomConfig();
+            ace.SetString("KeeFetch.FetchProfileId", "everyday");
+            ace.SetLong("KeeFetch.ProfileSchemaVersion", 1);
+            ace.SetBool("KeeFetch.SkipExistingIcons", false);
+            ace.SetBool("KeeFetch.UseTitleField", true);
+
+            var upgraded = new Configuration(ace);
+            Assert.IsTrue(upgraded.SkipExistingIcons);
+            Assert.IsFalse(upgraded.UseTitleField);
+            Assert.IsTrue(ace.GetBool("KeeFetch.SkipExistingIcons", false), "The adopted default must be stored.");
+            Assert.IsFalse(ace.GetBool("KeeFetch.UseTitleField", true), "The adopted default must be stored.");
+
+            // A choice made in v1.4 survives the next start.
+            upgraded.SkipExistingIcons = false;
+            upgraded.UseTitleField = true;
+            var restarted = new Configuration(ace);
+            Assert.IsFalse(restarted.SkipExistingIcons);
+            Assert.IsTrue(restarted.UseTitleField);
+        }
+
+        [TestMethod]
+        public void Configuration_ChoiceMadeBeforeReadingIsNotOverwritten()
+        {
+            var ace = new KeePass.App.Configuration.AceCustomConfig();
+            ace.SetBool("KeeFetch.SkipExistingIcons", true);
+            ace.SetBool("KeeFetch.UseTitleField", false);
+
+            var config = new Configuration(ace);
+            config.UseTitleField = true;
+            config.SkipExistingIcons = false;
+            Assert.IsTrue(new Configuration(ace).UseTitleField);
+            Assert.IsFalse(new Configuration(ace).SkipExistingIcons);
+        }
+
+        [TestMethod]
+        public void Configuration_NewInstall_UsesTheSaferDefaults()
+        {
+            var config = new Configuration(new KeePass.App.Configuration.AceCustomConfig());
+            Assert.IsTrue(config.SkipExistingIcons);
+            Assert.IsFalse(config.UseTitleField);
+        }
     }
 }

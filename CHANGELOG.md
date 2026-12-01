@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The first-run dialog uses one choice per profile, each with a summary and the services it contacts, and a plain "What KeeFetch sends" section
 - Skipping entries that already have a custom icon is on by default and applies to group and database runs; entries you select are always fetched
 - Guessing a web address from the entry title is off by default
+- Upgrading from 1.3 turns on skipping entries with a custom icon and turns off title guessing once, because 1.3 stored its defaults every time Settings were saved; both can be changed back in Settings
 - Before an entry's icon changes, its previous state is kept in the entry history, like an edit made in KeePass
 - Group runs leave out the Recycle Bin unless the Recycle Bin itself was chosen
 - A single entry that gets its icon needs no results window; the KeePass status bar confirms it
@@ -37,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - New icons carry a modification time, so synchronizing with a copy where the same image was deleted earlier keeps them; undoing a run leaves no deletion record that would remove the same icon when it is downloaded again
 - The Custom profile's provider hint now says that every checked provider is asked for each entry
 - Screen readers read the results summary, hints and notices themselves instead of fixed captions
+- `cmd://`, `file://` and other non-web addresses are no longer looked up. KeeFetch used to add `https://` in front of them, so a command line such as `cmd://putty.exe -pw …` was requested from a host named `cmd` with the password in the path
 - KeeFetch windows scale with Windows display scaling; at 150% the first-run buttons were drawn over the privacy text because windows kept their 100% size
 
 ## [1.3.0] - 2026-09-11

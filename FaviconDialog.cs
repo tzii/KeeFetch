@@ -332,6 +332,20 @@ namespace KeeFetch
                 return;
             }
 
+            if (Util.IsNonWebAddress(url))
+            {
+                // cmd://, file:// and similar addresses are not looked up; a
+                // command line can contain a password.
+                TrySetOutcome(entryIndex, CreateOutcome(
+                    entry,
+                    url,
+                    BatchEntryStatus.InvalidInput,
+                    null,
+                    false,
+                    "The entry's address is not a web page, so KeeFetch does not look it up."));
+                return;
+            }
+
             var stopwatch = Stopwatch.StartNew();
             FaviconResult result = await downloader.DownloadAsync(url, token).ConfigureAwait(false);
             if (result.ElapsedMilliseconds <= 0)

@@ -131,7 +131,10 @@ namespace KeeFetch
 
             if (!hasScheme)
             {
-                if (!prefixUrls)
+                // Prefixing another scheme would turn it into a host name:
+                // "https://cmd://putty.exe -pw secret" requests host "cmd"
+                // with the password in the path.
+                if (!prefixUrls || HasExplicitScheme(normalized))
                     return false;
                 normalized = "https://" + normalized;
             }
@@ -151,6 +154,50 @@ namespace KeeFetch
                 Logger.Debug("TryParseHttpUri", ex);
                 return false;
             }
+        }
+
+        /// <summary>
+        /// True when the address names a scheme KeeFetch does not fetch, such
+        /// as cmd://, file://, mailto: or a drive path. Web and Android app
+        /// addresses and bare host names (including host:port) are not.
+        /// </summary>
+        public static bool IsNonWebAddress(string url)
+        {
+            if (!HasExplicitScheme(url))
+                return false;
+
+            string scheme = url.Trim();
+            scheme = scheme.Substring(0, scheme.IndexOf(':'));
+            return !scheme.Equals("http", StringComparison.OrdinalIgnoreCase) &&
+                !scheme.Equals("https", StringComparison.OrdinalIgnoreCase) &&
+                !scheme.Equals("androidapp", StringComparison.OrdinalIgnoreCase);
+        }
+
+        /// <summary>
+        /// True when the address starts with "scheme:". A name containing a dot
+        /// or followed by a port number is a host instead (example.com:8443,
+        /// localhost:8080).
+        /// </summary>
+        private static bool HasExplicitScheme(string url)
+        {
+            if (string.IsNullOrWhiteSpace(url))
+                return false;
+
+            string trimmed = url.Trim();
+            int colon = trimmed.IndexOf(':');
+            if (colon <= 0 || !char.IsLetter(trimmed[0]) || trimmed[0] > 'z')
+                return false;
+
+            for (int i = 1; i < colon; i++)
+            {
+                char c = trimmed[i];
+                bool schemeChar = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                    (c >= '0' && c <= '9') || c == '+' || c == '-';
+                if (!schemeChar)
+                    return false;
+            }
+
+            return colon + 1 >= trimmed.Length || !char.IsDigit(trimmed[colon + 1]);
         }
 
         /// <summary>

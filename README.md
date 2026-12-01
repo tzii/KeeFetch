@@ -21,7 +21,7 @@ Keep only **one** plugin format installed: PLGX or DLL. KeeFetch keeps each chan
 ## A small plugin that does the sorting
 
 - **One entry or the whole vault.** Fetch from entry and group context menus, or use **Tools → KeeFetch → Download All Favicons**. Groups include their subgroups; the Recycle Bin is left out.
-- **Your icons stay yours.** By default, group and database runs skip entries that already have a custom icon; you can change this in Settings. Selected entries are always fetched, so you can replace an icon on purpose.
+- **Your icons stay yours.** By default, group and database runs skip entries that already have a custom icon; you can change this in Settings. Upgrading from 1.3 turns this on once, since 1.3 stored its old default whenever Settings were saved. Selected entries are always fetched, so you can replace an icon on purpose.
 - **Your providers, your choice.** Two ready-made profiles, Balanced and Privacy, plus Custom settings for provider order, timeouts and fallbacks.
 - **Better candidates, fewer duplicates.** Looks for site icons and web manifests, ranks candidates by source and confidence, and deduplicates identical image bytes.
 - **Android links included.** Resolves `androidapp://` package names through 100+ built-in mappings and, when enabled, Google Play lookup.

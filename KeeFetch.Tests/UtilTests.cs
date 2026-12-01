@@ -168,6 +168,57 @@ namespace KeeFetch.Tests
         }
 
         [TestMethod]
+        public void TryParseHttpUri_NeverPrefixesAnotherScheme()
+        {
+            // "https://" + "cmd://putty.exe -pw secret host" parses as host
+            // "cmd" with the password in the path, so a machine named cmd
+            // would receive it. Other schemes are not web addresses.
+            foreach (string url in new[]
+            {
+                "cmd://putty.exe -pw hunter2 alice@server.example",
+                "file:///C:/Users/Public/notes.txt",
+                "mailto:alice@example.com",
+                "ftp://files.example.com/",
+                "kdbx://C:/vault.kdbx",
+                @"C:\Users\Public\notes.txt",
+                "androidapp://com.example.app"
+            })
+            {
+                System.Uri uri;
+                Assert.IsFalse(Util.TryParseHttpUri(url, true, out uri), url);
+                Assert.IsNull(uri, url);
+            }
+        }
+
+        [TestMethod]
+        public void TryParseHttpUri_KeepsHostAndPortWithoutScheme()
+        {
+            foreach (string url in new[] { "localhost:8080", "example.com:8443/login", "server:443", "192.168.1.1:8080/x" })
+            {
+                System.Uri uri;
+                Assert.IsTrue(Util.TryParseHttpUri(url, true, out uri), url);
+                Assert.AreEqual("https", uri.Scheme, url);
+            }
+        }
+
+        [TestMethod]
+        public void IsNonWebAddress_RecognizesOtherSchemesOnly()
+        {
+            Assert.IsTrue(Util.IsNonWebAddress("cmd://putty.exe -pw hunter2 alice@server.example"));
+            Assert.IsTrue(Util.IsNonWebAddress("file:///C:/notes.txt"));
+            Assert.IsTrue(Util.IsNonWebAddress("mailto:alice@example.com"));
+            Assert.IsTrue(Util.IsNonWebAddress(@"C:\notes.txt"));
+            Assert.IsFalse(Util.IsNonWebAddress("https://example.com/"));
+            Assert.IsFalse(Util.IsNonWebAddress("HTTP://example.com/"));
+            Assert.IsFalse(Util.IsNonWebAddress("androidapp://com.example.app"));
+            Assert.IsFalse(Util.IsNonWebAddress("example.com"));
+            Assert.IsFalse(Util.IsNonWebAddress("localhost:8080"));
+            Assert.IsFalse(Util.IsNonWebAddress("example.com:8443/login"));
+            Assert.IsFalse(Util.IsNonWebAddress(""));
+            Assert.IsFalse(Util.IsNonWebAddress(null));
+        }
+
+        [TestMethod]
         public void GetNormalizedOriginKey_DistinguishesSchemeAndPort()
         {
             string https = Util.GetNormalizedOriginKey("https://example.com", true);

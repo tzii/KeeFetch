@@ -1,16 +1,16 @@
 # KeeFetch current state
 
-Status: WORKING
+Status: REVIEW
 Agent: Gemini 4 Neon
 
 Focus: v1.4 launch polish - privacy, update-check, undo and UI fixes so KeeFetch can be announced (keepass.info, SourceForge forum, awesome-keepass, r/KeePass, AlternativeTo).
-Next: Verify PR #24 CI passes on the strengthened Settings DPI regression tests, then mark REVIEW for the owner's release decision.
+Next: Owner review and merge decision on PR #24, then tag v1.4.0 if approved.
 Pointer: branch claude/v1-4-launch-polish (worktree artifacts/v1-4, based on master 4396ded)
 As-of: 2026-12-03 Europe/Rome
 
 Notes:
+- PR #24 CI is green on 94f36f5 (build, static checks and all three browser jobs passed; tag-only release job skipped).
 - Grok 4.7 reviewed 687909c: shipping Settings layout fixes hold at 100% and simulated 150% DPI; one medium finding that the regression test passed on broken parent 8b3e1a2 at 96 DPI. Strengthened SettingsFormLayoutTests into scaled 1.0x/1.5x prefix column-fill and timeout fit tests (3/4 fail against 8b3e1a2 as expected; 284/284 MSTests pass on fixed code; C# 5 Release -warnaserror, check-version, check-plgx-manifest, release-workflow, export -Check, benchmark harness self-tests, and git diff --check all green).
-- PR #24 CI was green on 687909c (build, static checks and all three browser jobs passed; tag-only release job skipped).
 - Fixed both Settings fields. A standalone DPI-aware Settings form reproduced widths of 7 px (prefix) and 2 px (timeout) at 144 DPI. With the fix they measure 659 px and 108 px at the minimum window size. Both values fit at 96 and 144 DPI, at minimum and default sizes. Release build clean, MSTest 281/281, benchmark self-tests and export check passed. The owner will decide on release after review.
 - PR #24 at 8b3e1a2 has five successful jobs and the tag-only release job skipped. Installed PLGX matches both the 479d866 CI artifact and published SHA-256. Local Release build clean, MSTest 280/280. Owner screenshots confirm the two upgrade toggles and Wikipedia replacement after a retry. The Downloads prefix field and Advanced timeout value are clipped.
 - Independent batch-engine run outside the KeePass UI, using the v1.3 backup settings and a disposable copy of the owner's 30-entry fixture: 29 included, Netflix excluded, 21 updated, Wikipedia skipped, three invalid inputs, two not found and two recoverable errors. Undo restored 21 entries.

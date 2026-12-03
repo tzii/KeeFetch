@@ -113,8 +113,7 @@ namespace KeeFetch.Settings
 
             txtIconNamePrefix.Name = "txtIconNamePrefix";
             txtIconNamePrefix.AccessibleName = "Icon name prefix";
-            txtIconNamePrefix.Anchor = AnchorStyles.Left;
-            txtIconNamePrefix.Width = 160;
+            txtIconNamePrefix.Anchor = AnchorStyles.Left | AnchorStyles.Right;
             txtIconNamePrefix.TabIndex = 5;
             txtIconNamePrefix.Margin = new Padding(0, 8, 0, 4);
 

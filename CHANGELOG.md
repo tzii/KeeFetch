@@ -40,6 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Screen readers read the results summary, hints and notices themselves instead of fixed captions
 - `cmd://`, `file://` and other non-web addresses are no longer looked up. KeeFetch used to add `https://` in front of them, so a command line such as `cmd://putty.exe -pw …` was requested from a host named `cmd` with the password in the path
 - KeeFetch windows scale with Windows display scaling; at 150% the first-run buttons were drawn over the privacy text because windows kept their 100% size
+- The icon name prefix and connection timeout stay readable in Settings at 150% display scaling
 
 ## [1.3.0] - 2026-09-11
 

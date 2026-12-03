@@ -1,14 +1,18 @@
 # KeeFetch current state
 
-Status: REVIEW
-Agent: Claude
+Status: WORKING
+Agent: Codex
 
 Focus: v1.4 launch polish - privacy, update-check, undo and UI fixes so KeeFetch can be announced (keepass.info, SourceForge forum, awesome-keepass, r/KeePass, AlternativeTo).
-Next: Owner retests the installed 479d866 CI PLGX (fresh copy of keefetch-v14-test.original.kdbx), then reviews and merges PR #24 and tags v1.4.0.
+Next: Verify PR #24 CI on the Settings fix before Grok 4.7 review.
 Pointer: branch claude/v1-4-launch-polish (worktree artifacts/v1-4, based on master 4396ded)
-As-of: 2026-11-26 Europe/Rome
+As-of: 2026-12-03 Europe/Rome
 
 Notes:
+- Fixed both Settings fields. A standalone DPI-aware Settings form reproduced widths of 7 px (prefix) and 2 px (timeout) at 144 DPI. With the fix they measure 659 px and 108 px at the minimum window size. Both values fit at 96 and 144 DPI, at minimum and default sizes. Release build clean, MSTest 281/281, benchmark self-tests and export check passed. The owner will decide on release after review.
+- PR #24 at 8b3e1a2 has five successful jobs and the tag-only release job skipped. Installed PLGX matches both the 479d866 CI artifact and published SHA-256. Local Release build clean, MSTest 280/280. Owner screenshots confirm the two upgrade toggles and Wikipedia replacement after a retry. The Downloads prefix field and Advanced timeout value are clipped.
+- Independent batch-engine run outside the KeePass UI, using the v1.3 backup settings and a disposable copy of the owner's 30-entry fixture: 29 included, Netflix excluded, 21 updated, Wikipedia skipped, three invalid inputs, two not found and two recoverable errors. Undo restored 21 entries.
+- Live owner retest on the root group and its subgroups: confirmation counted 29 entries with one custom icon skipped. The exported log contains 25 provider results (21 icons, two misses and two timeouts). No rows for PuTTY, Local file, URL-less github or the custom-icon Wikipedia entry. After Undo, a read-only comparison of the saved KDBX with the original found all 30 entry icon references and history counts matched. The sole custom icon had the same UUID and PNG bytes.
 - Verified against GitHub: v1.3.0 is the latest release; master 4396ded; PRs #19-#22 merged; only dependabot PR #23 open. The previous state (repository cleanup, PR20) is complete.
 - Owner decisions (2026-11-26): ship only Balanced, Privacy and Custom (retire Fast and Precise); Balanced stays the default; measure stored icon size before changing MaxIconSize; skip entries with existing custom icons by default.
 - Plan source: two-round design review with Gemini 4 Neon, every code claim verified on master; see the v1.4 entry in CHANGELOG.md as items land.

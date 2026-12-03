@@ -61,6 +61,29 @@ namespace KeeFetch.Tests
         }
 
         [TestMethod]
+        public void SettingsForm_ShowsPrefixAndTimeoutValuesAtMinimumWindowSize()
+        {
+            using (var form = NewForm())
+            {
+                form.Size = form.MinimumSize;
+                form.Show();
+                TabControl tabs = GetField<TabControl>(form, "tabSettings");
+                tabs.SelectedTab = tabs.TabPages["tabDownloads"];
+                TextBox prefix = Find<TextBox>(tabs.SelectedTab, "txtIconNamePrefix");
+                Assert.IsTrue(prefix.ClientSize.Width >= TextRenderer.MeasureText(prefix.Text, prefix.Font).Width,
+                    "The default icon name prefix must fit when the Downloads tab opens.");
+                Assert.IsTrue(prefix.Parent.DisplayRectangle.Contains(prefix.Bounds));
+
+                tabs.SelectedTab = tabs.TabPages["tabAdvanced"];
+                NumericUpDown timeout = Find<NumericUpDown>(tabs.SelectedTab, "numTimeout");
+                TextBox editor = timeout.Controls.OfType<TextBox>().Single();
+                Assert.IsTrue(editor.ClientSize.Width >= TextRenderer.MeasureText("60", editor.Font).Width,
+                    "The timeout value must fit beside the spinner buttons.");
+                Assert.IsTrue(timeout.Parent.DisplayRectangle.Contains(timeout.Bounds));
+            }
+        }
+
+        [TestMethod]
         public void SettingsForm_SaveKeepsTheRetiredProfileNoticePending()
         {
             var ace = new AceCustomConfig();

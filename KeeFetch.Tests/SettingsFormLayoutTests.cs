@@ -1,4 +1,5 @@
 using System;
+using System.Drawing;
 using System.Linq;
 using System.Reflection;
 using System.Windows.Forms;
@@ -61,21 +62,33 @@ namespace KeeFetch.Tests
         }
 
         [TestMethod]
-        public void SettingsForm_ShowsPrefixAndTimeoutValuesAtMinimumWindowSize()
+        [DataRow(1.0f)]
+        [DataRow(1.5f)]
+        public void SettingsForm_PrefixFillsItsColumnAtMinimumWindowSize(float scale)
         {
             using (var form = NewForm())
             {
-                form.Size = form.MinimumSize;
-                form.Show();
-                TabControl tabs = GetField<TabControl>(form, "tabSettings");
-                tabs.SelectedTab = tabs.TabPages["tabDownloads"];
-                TextBox prefix = Find<TextBox>(tabs.SelectedTab, "txtIconNamePrefix");
+                TabPage page = ShowPageAtMinimumSize(form, "tabDownloads", scale);
+                TextBox prefix = Find<TextBox>(page, "txtIconNamePrefix");
+                var table = (TableLayoutPanel)prefix.Parent;
+                int columnWidth = table.GetColumnWidths()[table.GetColumn(prefix)];
+                Assert.AreEqual(columnWidth - prefix.Margin.Horizontal, prefix.Width,
+                    "The prefix editor must expand to the available column width.");
                 Assert.IsTrue(prefix.ClientSize.Width >= TextRenderer.MeasureText(prefix.Text, prefix.Font).Width,
                     "The default icon name prefix must fit when the Downloads tab opens.");
                 Assert.IsTrue(prefix.Parent.DisplayRectangle.Contains(prefix.Bounds));
+            }
+        }
 
-                tabs.SelectedTab = tabs.TabPages["tabAdvanced"];
-                NumericUpDown timeout = Find<NumericUpDown>(tabs.SelectedTab, "numTimeout");
+        [TestMethod]
+        [DataRow(1.0f)]
+        [DataRow(1.5f)]
+        public void SettingsForm_TimeoutValueFitsAtMinimumWindowSize(float scale)
+        {
+            using (var form = NewForm())
+            {
+                TabPage page = ShowPageAtMinimumSize(form, "tabAdvanced", scale);
+                NumericUpDown timeout = Find<NumericUpDown>(page, "numTimeout");
                 TextBox editor = timeout.Controls.OfType<TextBox>().Single();
                 Assert.IsTrue(editor.ClientSize.Width >= TextRenderer.MeasureText("60", editor.Font).Width,
                     "The timeout value must fit beside the spinner buttons.");
@@ -227,6 +240,16 @@ namespace KeeFetch.Tests
         private static SettingsForm NewForm()
         {
             return new SettingsForm(new Configuration(new AceCustomConfig()));
+        }
+
+        private static TabPage ShowPageAtMinimumSize(SettingsForm form, string name, float scale)
+        {
+            form.Scale(new SizeF(scale, scale));
+            form.Size = form.MinimumSize;
+            form.Show();
+            TabControl tabs = GetField<TabControl>(form, "tabSettings");
+            tabs.SelectedTab = tabs.TabPages[name];
+            return tabs.SelectedTab;
         }
 
         private static T GetField<T>(SettingsForm form, string name) where T : class

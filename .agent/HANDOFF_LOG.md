@@ -1,3 +1,4 @@
+2026-12-03 · Gemini 4 Neon · WORKING · Strengthened Settings DPI regression tests per Grok 4.7 review (3/4 fail on parent 8b3e1a2, 284/284 MSTests and all local gates green); pushing to PR #24 for CI.
 2026-12-03 · Codex · WORKING · Fixed prefix and timeout layout, confirmed field measurements at 96 and 144 DPI, and passed local gates including 281 tests. PR CI and Grok 4.7 review precede the owner's release decision.
 2026-12-03 · Codex · WORKING · Live root-group export and Undo verified against the saved KDBX. All 30 icon references, history counts and the custom icon PNG match the original. The remaining release decision concerns the two clipped Settings controls.
 2026-12-03 · Codex · WORKING · Verified installed 479d866 CI PLGX, latest PR CI and 280 tests. Owner confirmed migrated settings and Wikipedia retry. Fixture batch/Undo passed independently. Owner screenshots expose clipped prefix and timeout fields at 150%; merge and tag pending.

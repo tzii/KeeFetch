@@ -7,11 +7,11 @@
   "plgxUrl": "https://github.com/tzii/KeeFetch/releases/download/v1.4.0/KeeFetch.plgx",
   "dllUrl": "https://github.com/tzii/KeeFetch/releases/download/v1.4.0/KeeFetch.dll",
   "checksumsUrl": "https://github.com/tzii/KeeFetch/releases/download/v1.4.0/SHA256SUMS.txt",
-  "plgxSha256": null,
-  "plgxChecksumUrl": null,
+  "plgxSha256": "e5446c394480c87e051cec330fe5b0269424b04d6520f2bd88146b668e85c939",
+  "plgxChecksumUrl": "https://github.com/tzii/KeeFetch/releases/download/v1.4.0/SHA256SUMS.txt",
   "releaseProfiles": {
     "file": "profiles-v1.4.json",
-    "sourceCommit": "8b3e1a24566059984abdbce59e6d89888bd35ddf",
+    "sourceCommit": "4eba23a1959ca7c268c0d656a4ff6cd6d01771d4",
     "sha256": "b898af051388a44ad7b12bc73c75e59c08a560579a26673ec314a736dd8617f5"
   }
 }

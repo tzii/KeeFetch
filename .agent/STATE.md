@@ -1,15 +1,14 @@
 # KeeFetch current state
 
-Status: WORKING
+Status: DONE
 Agent: Gemini 4 Neon
 
 Focus: Publish KeeFetch v1.4.0 and deploy the refreshed seven-page KeeFetch 1.4 website.
-Next: Verify v1.4.0 tag CI, publish GitHub Release v1.4.0, populate v1.4.0 PLGX SHA-256 in site/data/release.json, and merge site/v1-4-refresh to deploy GitHub Pages.
+Next: Verify GitHub Pages deployment succeeds after merging the site/v1-4-refresh PR.
 Pointer: branch site/v1-4-refresh (worktree artifacts/site-v1-4, rebased on master 4eba23a / tag v1.4.0)
 As-of: 2026-12-03 Europe/Rome
 
 Notes:
-- PR #24 merged into master at 4eba23a after CI passed all 6 checks on 7285294 (dated CHANGELOG). Annotated tag v1.4.0 pushed to 4eba23a; tag CI run 47086781851 running.
-- Local website refresh from b8d384a rebased onto master 4eba23a: targets v1.4.0 with profiles-v1.4.json (byte-identical to site/data/profiles.json, SHA-256 b898af05...) and branded workshop animation; native screenshots remain identified as v1.3.
-- Local website checks on b8d384a passed: generated content, seven-page build and verification, 20 verifier tests, 128 Chromium page cases and 42 machine cases; branded frames inspected at 1440 and 390 CSS pixels.
-- PR #24 final gates before merge: Release C# 5 -warnaserror 0/0, MSTest 284/284, check-version (-Tag v1.4.0), check-plgx-manifest, release-workflow, export -Check, benchmark harness self-tests, git diff --check, and Grok 4.7 review of Settings DPI fixes all green.
+- KeeFetch v1.4.0 released on GitHub (https://github.com/tzii/KeeFetch/releases/tag/v1.4.0) from master 4eba23a / tag v1.4.0 after tag CI run 47086781851 (build + release checksum verification) passed. Published verified CI assets: KeeFetch.plgx (SHA-256 e5446c394480c87e051cec330fe5b0269424b04d6520f2bd88146b668e85c939), KeeFetch.dll (SHA-256 a92a419f87ae8a3be40e6e5f1e68f7b75b7e4fd6a82628d754579ff6ba52cc4c), and SHA256SUMS.txt.
+- Website refresh (site/v1-4-refresh) rebased onto master 4eba23a with published v1.4.0 PLGX SHA-256 and checksum link synchronized into site/data/release.json and site/index.html; native screenshots remain identified as v1.3.
+- Local verification on site/v1-4-refresh passed: sync-site-profiles --check, 20/20 test-verify-site.py, verify-site.py on site/ and site/dist (7 pages, 36 files), JS syntax checks, Release build -warnaserror 0/0, 4/4 VersionConsistencyTests, and git diff --check.

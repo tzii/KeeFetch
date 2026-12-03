@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.4.0] - Unreleased
+## [1.4.0] - 2026-12-03
 
 ### Added
 - Undo this run: the results window restores the icons changed entries had before, removes icons the run added that nothing else uses, and saves again when automatic saving is on

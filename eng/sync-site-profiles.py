@@ -66,33 +66,40 @@ def profile_presets_markup(data):
     return '<div class="preset-controls" role="group" aria-label="Explore fetch profiles" id="preset-controls" hidden>' + ''.join(buttons) + '</div><div id="preset-panels">' + ''.join(panels) + '</div>'
 
 
-def preview_profiles(site):
+def release_profiles(site):
     # Pages can publish before the plugin merges. Keep the advertised candidate
     # snapshot separate from profiles.json, which still follows the built branch.
     release = json.loads((site/'data/release.json').read_text(encoding='utf-8-sig'))
-    snapshot = release['previewProfiles']
-    if snapshot['file'] != 'profiles-v1.3.json':
-        raise ValueError('unexpected preview profile filename')
+    snapshot = release['releaseProfiles']
+    major, minor, _ = release['version'].split('.')
+    if snapshot['file'] != f'profiles-v{major}.{minor}.json':
+        raise ValueError('unexpected release profile filename')
     data = (site/'data'/snapshot['file']).read_bytes()
     if hashlib.sha256(data).hexdigest() != snapshot['sha256']:
-        raise ValueError('preview profile snapshot checksum mismatch')
+        raise ValueError('release profile snapshot checksum mismatch')
     return json.loads(data.decode('utf-8-sig'))
 
 
 def expected_pages(site):
-    data = preview_profiles(site)
+    data = release_profiles(site)
     release = json.loads((site/'data/release.json').read_text(encoding='utf-8-sig'))
     e = html.escape
     version = e(release['version'])
+    if release.get('plgxSha256') and release.get('plgxChecksumUrl'):
+        verification = f'<details class="verification"><summary>Verify your download</summary><p>Compare the PLGX file’s SHA-256 with the published checksum for v{version}.</p><div class="checksum-row"><code id="checksum">{e(release["plgxSha256"])}</code><button class="copy-button" id="copy-checksum" type="button" hidden>Copy SHA-256</button></div><p id="copy-status" role="status" aria-live="polite"></p><a href="{e(release["plgxChecksumUrl"],quote=True)}">Published checksum file ↗</a></details>'
+    elif release.get('checksumsUrl'):
+        verification = f'<details class="verification"><summary>Verify your download</summary><p>Compare the SHA-256 of your PLGX or DLL with its entry in the <a href="{e(release["checksumsUrl"],quote=True)}">v{version} checksum file</a>.</p></details>'
+    else:
+        verification = f'<p><a href="{e(release["releaseUrl"],quote=True)}">Release assets and verification details ↗</a></p>'
     blocks = {
-        'RELEASE_STATUS': (f'v{e(release["previewVersion"])} source preview · ' if release.get('previewVersion') else '') + f'Stable download: <a href="{e(release["releaseUrl"],quote=True)}">v{version}</a>',
+        'RELEASE_STATUS': f'<a href="index.html#features">What’s new in KeeFetch {version}</a><span aria-hidden="true"> · </span><a href="{e(release["releaseUrl"],quote=True)}">Release notes ↗</a>',
         'RELEASE_FOOTER': f'<a href="{e(release["releaseUrl"],quote=True)}">Stable v{version}</a>',
         'RELEASE_DOWNLOAD': f'<a class="button" href="{e(release["plgxUrl"],quote=True)}">Download PLGX · v{version}</a>',
         'PROFILE_FALLBACK': profile_markup(data),
         'PROFILE_CARDS': profile_cards_markup(data),
         'RELEASE_HERO': f'<a class="button primary" href="{e(release["plgxUrl"],quote=True)}">Get KeeFetch <span class="button-version">v{version}</span><span aria-hidden="true">↓</span></a>',
         'RELEASE_NOTES': f'<a href="{e(release["releaseUrl"],quote=True)}">Stable v{version} · Release notes ↗</a>',
-        'RELEASE_VERIFY': (f'<details class="verification"><summary>Verify your download</summary><p>Compare the PLGX file’s SHA-256 with the published checksum for v{version}.</p><div class="checksum-row"><code id="checksum">{e(release["plgxSha256"])}</code><button class="copy-button" id="copy-checksum" type="button" hidden>Copy SHA-256</button></div><p id="copy-status" role="status" aria-live="polite"></p><a href="{e(release["plgxChecksumUrl"],quote=True)}">Published checksum file ↗</a></details>' if release.get('plgxSha256') and release.get('plgxChecksumUrl') else f'<p><a href="{e(release["releaseUrl"],quote=True)}">Release assets and verification details ↗</a></p>'),
+        'RELEASE_VERIFY': verification,
         'PROFILE_PRESETS': profile_presets_markup(data)
     }
     expected = {}

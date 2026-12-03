@@ -1,20 +1,43 @@
 /* Official-site shell, readable guides and unaltered KeePass screenshots. */
-.header-inner { gap: 1.25rem; }
+.header-inner { gap: 1.25rem; min-height: 4.5rem; }
 #primary-nav { gap: .85rem; }
 #primary-nav a[aria-current] { color: var(--accent); text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: .4em; }
 .header-actions { margin-left: 0; }
 .release-strip { padding: .65rem 1.25rem; border-bottom: 1px solid var(--hairline); background: var(--panel); text-align: center; font-size: .875rem; color: var(--muted); }
-.release-strip a { color: var(--ink); }
+.release-strip a { color: var(--ink); text-underline-offset: .24em; }
+.release-strip a:first-child { color: var(--accent); font-weight: 600; }
+.release-strip span { margin-inline: .5em; }
 .button:not(.text-button) { background: var(--accent); color: var(--accent-text); border: 1.5px solid var(--line); box-shadow: 4px 4px 0 var(--line); }
 .button.secondary { background: var(--panel); color: var(--ink); }
 .text-link { display: inline-flex; align-items: center; min-height: 44px; margin-top: .8rem; color: var(--accent); }
 .micro, .eyebrow, .brand small, .compatibility, .hero-note p, .panel-bar h2, .panel-bar .micro, #demo-state, .entry-name, .entry-name strong, .segmented button, .demo-disclaimer, .feature-top > .micro, .workflow p, .workflow-foot, .fine-print, .footer-inner > p, .footer-links, .concept-note { font-size: .875rem !important; }
-.hero-note { max-width: 440px; }
+/* Keep the workshop prominent. Give release details a quieter reading surface. */
+.hero-description { max-width: 39ch; }
+.hero-tagline, .page-heading h1, .release-intro h2 { text-wrap: balance; }
+.release-section {
+  display: grid;
+  grid-template-columns: minmax(0, .85fr) minmax(0, 1.4fr);
+  gap: clamp(2rem, 5vw, 5rem);
+  margin-block: clamp(3rem, 6vw, 5.5rem);
+  padding: clamp(1.35rem, 3.5vw, 3.25rem);
+  background: var(--panel);
+  border: 1px solid var(--hairline);
+  border-top: 3px solid var(--accent);
+}
+.release-intro h2 { max-width: 14ch; font-size: clamp(2rem, 3.4vw, 3.1rem); }
+.release-intro .eyebrow { color: var(--accent); }
+.release-intro > p:not(.eyebrow) { margin-top: 1rem; max-width: 36ch; color: var(--muted); }
+.release-changes { margin: 0; }
+.release-changes > div { padding-block: 1.1rem; border-top: 1px solid var(--hairline); }
+.release-changes > div:first-child { padding-top: 0; border-top: 0; }
+.release-changes > div:last-child { padding-bottom: 0; }
+.release-changes dt { font-weight: 700; font-size: 1.125rem; letter-spacing: -.02em; }
+.release-changes dd { margin: .25rem 0 0; max-width: 58ch; color: var(--muted); }
 .entry-name { overflow-wrap: anywhere; }
 .preset-panel { background: var(--paper); }
 .preset-panel p + p { margin-top: .6rem; }
 .preset-panel h3, .preset-controls button { font-size: .875rem; }
-.ready #preset-panels { min-height: 17rem; }
+.ready #preset-panels { min-height: 13rem; }
 .fine-print { margin-block: 1rem; }
 .screenshot-section { margin-block: 4.5rem; }
 .screenshot-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2rem; }
@@ -23,11 +46,11 @@
 .product-shot img { display: block; width: 100%; height: auto; }
 .product-shot figcaption { padding-top: 1rem; font-size: .9375rem; color: var(--muted); }
 .product-shot figcaption strong { display: block; margin-bottom: .35rem; color: var(--ink); font-size: 1.125rem; }
-.screenshot-grid .product-shot { margin: 0; padding: 1.25rem; border: 1.5px solid var(--line); background: var(--panel); }
-.screenshot-grid .product-shot > a { min-height: 28rem; display: flex; align-items: center; }
-.screenshot-grid .product-shot img { object-fit: contain; }
+.screenshot-grid .product-shot { margin: 0; padding: 0; }
+.screenshot-grid .product-shot > a { display: grid; place-items: center; aspect-ratio: 4 / 3; padding: 1rem; background: var(--panel); }
+.screenshot-grid .product-shot img { max-height: 100%; min-height: 0; object-fit: contain; }
 .docs-main { max-width: 1120px; padding-bottom: 4rem; }
-.page-heading { padding: 4rem 0 2.5rem; border-bottom: 1.5px solid var(--line); }
+.page-heading { padding: clamp(2.5rem, 6vw, 5rem) 0 2.5rem; border-bottom: 1.5px solid var(--line); }
 .page-heading h1 { font-size: clamp(2.25rem, 4.5vw, 4.25rem); line-height: 1.08; letter-spacing: -.045em; max-width: 22ch; margin-bottom: 1.5rem; }
 .lead { font-size: 1.125rem; line-height: 1.75; max-width: 62ch; color: var(--muted); }
 .docs-main section { padding: 2.5rem 0; border-bottom: 1px solid var(--hairline); }
@@ -75,6 +98,8 @@ pre code { padding: 0; background: none; }
   .screenshot-grid .product-shot > a { min-height: 0; }
 }
 @media (max-width: 800px) {
+  .release-section { grid-template-columns: 1fr; }
+  .release-intro > p:not(.eyebrow) { max-width: 58ch; }
   .screenshot-grid { grid-template-columns: 1fr; gap: 1.5rem; }
   .screenshot-grid .product-shot { max-width: 762px; }
   .ready #preset-panels { min-height: 0; }
@@ -82,7 +107,7 @@ pre code { padding: 0; background: none; }
 @media (max-width: 520px) {
   .header-inner { gap: .7rem; }
   .brand small { font-size: .75rem !important; }
-  .screenshot-grid .product-shot { padding: .75rem; }
+  .screenshot-grid .product-shot > a { padding: .5rem; }
   .screenshot-section { margin-block: 3rem; }
   .preset-controls { grid-template-columns: repeat(2, minmax(0,1fr)); }
   .page-heading { padding-top: 2.5rem; }
@@ -92,6 +117,8 @@ pre code { padding: 0; background: none; }
   #primary-nav a[aria-current] { text-decoration-color: LinkText; }
 }
 @media print {
+  .release-section { display: block; padding: 1rem 0; margin: 1rem 0; border: 0; }
+  .release-changes > div { break-inside: avoid; }
   .release-strip, .doc-index { display: none; }
   .docs-main { width: 100%; padding: 0; }
   .docs-main section { padding-block: 1rem; }

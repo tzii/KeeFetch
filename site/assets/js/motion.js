@@ -48,7 +48,8 @@
   var art = {
     core: one('.machine-core'), lever: one('.machine-lever'), antenna: one('.machine-antenna'),
     lamp: one('.antenna-lamp'), eyes: one('.machine-eyes'), left: one('.eye-left'), right: one('.eye-right'),
-    rotor: one('.window-rotor'), door: one('.vault-door'), scan: one('.scan-beam'),
+    appMark: one('.machine-app-mark'), fetchMark: one('.machine-fetch-mark'),
+    matches: many('.match-glyph'), rotor: one('.window-rotor'), door: one('.vault-door'), scan: one('.scan-beam'),
     upper: one('.scanner-upper'), forearm: one('.scanner-forearm'), head: one('.scanner-head'),
     beam: one('.scanner-light'), needle: one('.gauge-needle'), piston: one('.match-piston'),
     inlet: one('.intake-gate'), outlet: one('.output-gate'), sparks: one('.machine-sparkles'),
@@ -61,13 +62,13 @@
   });
   // If this optional component is partially removed, leave the original page usable.
   if (Object.keys(art).some(function (key) { return !art[key]; }) ||
-      art.inputs.length !== 4 || art.outputs.length !== 4 || entries.length !== 4) return;
+      art.inputs.length !== 4 || art.outputs.length !== 4 || art.matches.length !== 4 || entries.length !== 4) return;
 
   var inputX = [204, 158, 112, 66];
   var outputX = [594, 548, 502, 456];
   var arrivals = inputX.map(function (x) { return 450 + (276 - x) / 0.085; });
-  var emissions = arrivals.map(function (t) { return t + 390; });
-  var docking = outputX.map(function (x, i) { return emissions[i] + (x - 404) / 0.14 + 120; });
+  var emissions = arrivals.map(function (t) { return t + 430; });
+  var docking = outputX.map(function (x, i) { return emissions[i] + (x - 404) / 0.23 + 120; });
   function clamp(n, min, max) { return Math.min(max, Math.max(min, n)); }
   function progress(t, start, duration) { return clamp((t - start) / duration, 0, 1); }
   function ease(p) { return p * p * (3 - 2 * p); }
@@ -136,23 +137,25 @@
     frame = null;
     generation++; // Even an already queued callback cannot revive an old run.
   }
-  function restingPose(completed) {
+  function restingPose() {
     var found = workshop.classList.contains('resolved');
     translate(art.core, 0, 0); rotate(art.lever, 0); rotate(art.antenna, 0);
     translate(art.eyes, 0, 0); attr(art.left, 'transform', 'scale(1 1)'); attr(art.right, 'transform', 'scale(1 1)');
-    rotate(art.rotor, 0); attr(art.door, 'transform', 'scale(1 1)'); opacity(art.scan, 0);
+    rotate(art.rotor, 0); translate(art.door, 0, 0); opacity(art.scan, 0);
     rotate(art.upper, 0); rotate(art.forearm, 0); rotate(art.head, 0); opacity(art.beam, 0);
     rotate(art.needle, found ? 55 : -55); translate(art.piston, 0, 0);
     translate(art.inlet, 0, 0); translate(art.outlet, 0, 0); opacity(art.sparks, 0);
     attr(art.lamp, 'fill', found ? '#ac81e2' : '#9c8ca6');
     art.wheels.forEach(function (wheel) { rotate(wheel, 0); });
     art.treads.forEach(function (tread) { attr(tread, 'stroke-dashoffset', 0); });
-    art.inputs.forEach(function (tile) { translate(tile, 0, 0); opacity(tile, found ? 0.48 : 1); });
+    art.inputs.forEach(function (tile) { translate(tile, 0, 0); opacity(tile, found ? 0 : 1); });
     art.outputs.forEach(function (tile, i) { translate(tile, outputX[i], 184); opacity(tile, found ? 1 : 0); });
     art.checks.forEach(function (check) { opacity(check, found ? 1 : 0); });
+    opacity(art.appMark, 1); opacity(art.fetchMark, 0);
+    art.matches.forEach(function (glyph) { opacity(glyph, 0); });
     restoreEntries();
     setCount(found ? 4 : 0);
-    setPhase(found ? 'done' : 'ready', found ? (completed ? 'Four familiar faces. Job done.' : 'A little machine. Four familiar faces.') : 'Generic icons in. Familiar faces out.');
+    setPhase(found ? 'done' : 'ready', found ? 'Four icons applied.' : 'Four entries with default icons.');
     demoState.textContent = found ? '4 familiar faces' : '4 generic icons';
   }
   function stop(completed) {
@@ -160,7 +163,7 @@
     mode = 'idle';
     elapsed = completed ? DURATION : 0;
     workshop.setAttribute('data-sequence', mode);
-    restingPose(!!completed);
+    restingPose();
     buttons();
   }
   function cancelEffects(group) {
@@ -175,21 +178,28 @@
     renderedFrames++;
     var drive = clamp(t - 450, 0, 3350);
     var motor = t >= 450 && t < 3800;
+    var shutter = 0;
     var scan = 0, inlet = 0, outlet = 0, piston = 0, delivered = 0;
     for (var i = 0; i < 4; i++) {
       var inputTravel = clamp((t - 450) * 0.085, 0, 320 - inputX[i]);
-      translate(art.inputs[i], inputTravel, -1.5 * bump(t, 450, 300));
+      translate(art.inputs[i], inputTravel, 0);
       opacity(art.inputs[i], 1 - progress(inputX[i] + inputTravel, 248, 27));
-      scan = Math.max(scan, bump(t, arrivals[i] - 845, 440));
+      // Each tile passes the scanner before its leading edge reaches the inlet.
+      scan = Math.max(scan, bump(t, arrivals[i] - 1040, 390));
+      var readout = ease(progress(t, arrivals[i] - 65, 110)) *
+        (1 - ease(progress(t, emissions[i] - 110, 125)));
+      opacity(art.matches[i], readout);
+      shutter = Math.max(shutter, readout);
       inlet = Math.max(inlet, bump(t, arrivals[i] - 380, 580));
       outlet = Math.max(outlet, bump(t, emissions[i] - 110, 350));
       piston = Math.max(piston, bump(t, arrivals[i] + 90, 265));
 
       var travel = progress(t, emissions[i], docking[i] - emissions[i] - 120);
-      var settle = bump(t, docking[i] - 120, 240);
-      var x = 404 + (outputX[i] - 404) * travel;
-      var y = 184 - 4 * Math.sin(travel * Math.PI);
-      attr(art.outputs[i], 'transform', 'translate(' + number(x) + ' ' + number(y) + ') rotate(' + number(-5 * Math.sin(travel * Math.PI)) + ') scale(' + number(1 + .055 * settle) + ' ' + number(1 - .045 * settle) + ')');
+      // Coast at belt speed, then brake into the last quarter of the journey.
+      var brake = progress(travel, .75, .25);
+      var distance = (travel - .125 * brake * brake) / .875;
+      var x = 404 + (outputX[i] - 404) * distance;
+      translate(art.outputs[i], x, 184);
       opacity(art.outputs[i], progress(t, emissions[i], 100));
       opacity(art.checks[i], progress(t, docking[i] - 30, 150));
       if (t >= docking[i]) delivered++;
@@ -203,6 +213,10 @@
       entries[i].tick.style.opacity = String(reveal);
       entries[i].picture.style.transform = 'scale(' + number(1 + .085 * bump(t, docking[i], 330)) + ')';
     }
+    // The native download-command icon takes over while the press is working.
+    var fetching = ease(progress(t, 230, 180)) * (1 - ease(progress(t, docking[3], 230)));
+    opacity(art.appMark, 1 - fetching);
+    opacity(art.fetchMark, fetching);
     setCount(delivered);
     var wake = bump(t, 0, 620);
     var wink = bump(t, 4380, 190);
@@ -211,24 +225,24 @@
     rotate(art.lever, -32 * wake);
     rotate(art.antenna, 7 * Math.sin(progress(t, 0, 800) * 3 * Math.PI) * (1 - progress(t, 0, 800)) + 5 * Math.sin(progress(t, 4020, 650) * 3 * Math.PI) * bump(t, 4020, 650));
     attr(art.lamp, 'fill', motor ? '#d6b6fa' : '#ac81e2');
-    translate(art.eyes, t < 2600 ? -2 * ease(progress(t, 300, 600)) : 2 * bump(t, 2600, 1700), 0);
+    translate(art.eyes, -2 * bump(t, 300, 2200) + 2 * bump(t, 2500, 1700), 0);
     attr(art.left, 'transform', 'scale(1 ' + number(1 - .9 * blink) + ')');
     attr(art.right, 'transform', 'scale(1 ' + number(1 - .9 * Math.max(blink, wink)) + ')');
-    art.wheels.forEach(function (wheel) { rotate(wheel, drive * .38); });
-    art.treads.forEach(function (tread) { attr(tread, 'stroke-dashoffset', number(-drive * .07)); });
+    art.wheels.forEach(function (wheel) { rotate(wheel, drive / 3350 * 1260); });
+    art.treads.forEach(function (tread) { attr(tread, 'stroke-dashoffset', number(-drive / 3350 * 240)); });
     rotate(art.rotor, drive * .22);
-    attr(art.door, 'transform', 'scale(' + number(1 - .78 * piston) + ' 1)');
+    translate(art.door, 0, -64 * shutter);
     translate(art.scan, 0, 5 + 48 * progress(t % 600, 0, 600)); opacity(art.scan, .7 * piston);
-    rotate(art.upper, -4 * scan); rotate(art.forearm, 7 * scan); rotate(art.head, -3 * scan);
-    opacity(art.beam, .24 * scan); rotate(art.needle, -55 + 110 * ease(progress(t, 700, 3200)));
+    rotate(art.upper, 6 * scan); rotate(art.forearm, -8 * scan); rotate(art.head, 2 * scan);
+    opacity(art.beam, .74 * scan); rotate(art.needle, -55 + 110 * ease(progress(t, 700, 3200)));
     translate(art.piston, 0, 9 * piston); translate(art.inlet, 0, -25 * inlet); translate(art.outlet, 0, -23 * outlet);
     opacity(art.sparks, .9 * bump(t, 3940, 440));
     translate(art.sparks, 0, -6 * progress(t, 3940, 440));
-    if (t < 450) setPhase('wake', 'All right. Let’s find those icons.');
-    else if (t < 1700) setPhase('feed', 'Blank icons, meet the scanner.');
-    else if (t < 3000) setPhase('match', 'A match. And another.');
-    else if (t < 3950) setPhase('deliver', 'Fresh icons, coming through.');
-    else setPhase('done', 'Four familiar faces. Job done.');
+    if (t < 450) setPhase('wake', 'Preparing four entries…');
+    else if (t < arrivals[0]) setPhase('feed', 'Reading entry addresses…');
+    else if (!delivered) setPhase('match', 'Matching website icons…');
+    else if (delivered < 4) setPhase('deliver', 'Applying matched icons…');
+    else setPhase('done', 'Four icons applied.');
   }
   function schedule() {
     var token = generation;
@@ -341,13 +355,9 @@
     line.className = 'workflow-trace'; line.setAttribute('aria-hidden', 'true'); step.appendChild(line);
   });
   function detail(element) {
-    if (element.classList.contains('feature')) {
-      animate(element.querySelector('.feature-top > .icon'), [{transform: 'translateY(5px) scale(.9)'}, {transform: 'none'}], 430);
-    } else {
-      animate(element.querySelector('.workflow-trace'), [{transform: 'scaleX(0)', opacity: 1}, {transform: 'scaleX(1)', opacity: 1, offset: .65}, {transform: 'scaleX(1)', opacity: 0}], 700, steps.indexOf(element) * 100);
-    }
+    animate(element.querySelector('.workflow-trace'), [{transform: 'scaleX(0)', opacity: 1}, {transform: 'scaleX(1)', opacity: 1, offset: .65}, {transform: 'scaleX(1)', opacity: 0}], 700, steps.indexOf(element) * 100);
   }
-  restingPose(false);
+  restingPose();
   applyPreference();
   workshop.setAttribute('data-sequence', mode);
   controls.hidden = false;
@@ -364,7 +374,7 @@
       });
     }, {threshold: [0, .35]});
     observer.observe(machine);
-    document.querySelectorAll('.feature,.workflow li').forEach(function (element) { observer.observe(element); });
+    steps.forEach(function (element) { observer.observe(element); });
   }
   document.querySelectorAll('.wordmark > path').forEach(function (element, i) {
     animate(element, [{transform: 'translateY(7px)', opacity: .7}, {transform: 'none', opacity: 1}], 330, i * 32);

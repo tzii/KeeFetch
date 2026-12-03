@@ -96,7 +96,7 @@ def verify(site):
     try:
         spec=importlib.util.spec_from_file_location('site_sync',ROOT/'eng/sync-site-profiles.py')
         sync=importlib.util.module_from_spec(spec); spec.loader.exec_module(sync)
-        profiles=sync.preview_profiles(site)
+        profiles=sync.release_profiles(site)
         ids=[p['id'] for p in profiles['profiles'] if p['isVisible']]
         if len(ids)!=len(set(ids)): errors.append('duplicate catalog profile ID')
         for name in ('index.html','profiles.html'):

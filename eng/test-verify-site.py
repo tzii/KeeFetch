@@ -43,7 +43,7 @@ class WebsiteGateTests(unittest.TestCase):
     def test_navigation_drift(self):
         self.mutate('href="privacy.html"','href="profiles.html"'); self.assert_rejected('inconsistent primary navigation')
     def test_profile_drift(self):
-        self.mutate('data-profile-id="bulk-fast"','data-profile-id="stale"'); self.assert_rejected('profile ID/order mismatch')
+        self.mutate('data-profile-id="everyday"','data-profile-id="stale"'); self.assert_rejected('profile ID/order mismatch')
     def test_stale_generated_claim(self):
         self.mutate(' s total',' s invented total'); self.assert_rejected('generated content mismatch')
     def test_stale_study_evidence_link(self):
@@ -57,7 +57,7 @@ class WebsiteGateTests(unittest.TestCase):
         self.mutate('href="profiles.html"','href="../private.txt"'); self.assert_rejected('local link escapes site')
     def test_checksum_from_wrong_release(self):
         path=self.site/'data/release.json'; data=json.loads(path.read_text(encoding='utf-8'))
-        data['plgxChecksumUrl']=data['plgxChecksumUrl'].replace('/'+data['tag']+'/', '/v0.0.0/')
+        data['plgxChecksumUrl']=data['checksumsUrl'].replace('/'+data['tag']+'/', '/v0.0.0/')
         path.write_text(json.dumps(data),encoding='utf-8')
         self.assert_rejected('incorrect PLGX checksum URL')
     def test_malformed_checksum(self):
@@ -65,9 +65,9 @@ class WebsiteGateTests(unittest.TestCase):
         data['plgxSha256']='not-a-sha256'
         path.write_text(json.dumps(data),encoding='utf-8')
         self.assert_rejected('invalid PLGX checksum')
-    def test_preview_profile_snapshot_drift(self):
-        path=self.site/'data/profiles-v1.3.json'
+    def test_release_profile_snapshot_drift(self):
+        path=self.site/'data/profiles-v1.4.json'
         path.write_text(path.read_text(encoding='utf-8').replace('22000','99999'),encoding='utf-8')
-        self.assert_rejected('preview profile snapshot checksum mismatch')
+        self.assert_rejected('release profile snapshot checksum mismatch')
 
 if __name__=='__main__': unittest.main()

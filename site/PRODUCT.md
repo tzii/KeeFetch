@@ -17,13 +17,13 @@ sample domains. Its before/after interaction is an explicitly labeled illustrati
 
 ## Product truth and boundaries
 
-- The stable download is v1.3.0. The described features and screenshots match that release.
+- The launch copy and downloads target v1.4.0. The screenshot gallery identifies its v1.3 captures.
   `data/release.json` and the synchronizer own generated release links and labels.
-- `data/profiles-v1.3.json` is the checksum-bound candidate export and owns managed profile facts. Do not tune time budgets,
+- `data/profiles-v1.4.json` is the checksum-bound candidate export and owns managed profile facts. Do not tune time budgets,
   providers, names or evidence as a design change.
 - Resolver services can receive entry domains. Direct Site can follow asset links
   and redirects to other hosts. Privacy is not a promise of network isolation.
-  Diagnostic files may contain titles and URLs.
+  Reports are exported on request. Exports number entries and can still include hostnames and paths.
 - Keep genuine product screenshots separate from illustrations. No fabricated
   host-validation evidence, performance claims, testimonials or usage statistics.
 - KeePass 2.x and .NET Framework 4.8 are the documented requirements. KeePassXC is
@@ -55,5 +55,3 @@ requests to third-party asset hosts or illustrated brands.
 Automated browser checks and screenshots do not establish physical-device,
 screen-reader or native KeePass compatibility. Record which checks ran and keep
 those remaining acceptance checks explicit.
-
-The independent website publication keeps `data/profiles.json` tied to the compiled branch catalog. `data/profiles-v1.3.json` is the accepted 9f0b43f export; its source commit and hash are recorded in release.json. The website retains this frozen release snapshot, which matches the compiled 1.3 catalog, so publishing documentation does not change the plugin or weaken its export check. Update the snapshot deliberately with the next accepted candidate.

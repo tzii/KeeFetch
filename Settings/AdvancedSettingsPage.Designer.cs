@@ -60,6 +60,7 @@ namespace KeeFetch.Settings
             numTimeout.Minimum = 5;
             numTimeout.Maximum = 60;
             numTimeout.Value = 15;
+            numTimeout.MinimumSize = new Size(72, 0);
             numTimeout.Anchor = AnchorStyles.Left;
             numTimeout.TabIndex = 0;
             numTimeout.Margin = new Padding(0, 0, 0, 8);
@@ -103,6 +104,7 @@ namespace KeeFetch.Settings
             layout.Controls.Add(lblManagedHint, 0, 4);
             layout.Controls.Add(btnResetAdvanced, 0, 5);
 
+            AutoScaleDimensions = new System.Drawing.SizeF(6F, 13F);
             AutoScaleMode = AutoScaleMode.Font;
             BackColor = SystemColors.Control;
             ForeColor = SystemColors.ControlText;

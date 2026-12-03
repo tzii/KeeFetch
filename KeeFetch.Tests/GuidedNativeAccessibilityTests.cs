@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.IO;
 using System.Linq;
 using System.Reflection;
 using System.Windows.Forms;
@@ -142,9 +143,46 @@ namespace KeeFetch.Tests
                 firstRun.Size = firstRun.MinimumSize;
                 firstRun.Show();
                 Application.DoEvents();
-                AssertTextFits(Find<Label>(firstRun, "lblProfileDescription"));
+                AssertTextFits(Find<Label>(firstRun, "lblProfile_everyday"));
+                AssertTextFits(Find<Label>(firstRun, "lblProfile_privacy"));
                 AssertTextFits(Find<Label>(firstRun, "lblPrivacyDisclosure"));
             }
+        }
+
+        [TestMethod]
+        public void FontScaledDesigners_DeclareTheirDesignBaseline()
+        {
+            // Without AutoScaleDimensions WinForms never scales a form, so at
+            // 150% the text grows while the window keeps its 96-DPI size and
+            // the first-run buttons were drawn over the privacy text. Tests do
+            // not run DPI-aware, so check the declaration itself.
+            string root = Path.GetFullPath(Path.Combine(
+                AppDomain.CurrentDomain.BaseDirectory, "..", "..", "..", ".."));
+            string[] designers = Directory.GetFiles(root, "*.Designer.cs", SearchOption.AllDirectories)
+                .Where(path => !IsBuildOrTestPath(root, path))
+                .ToArray();
+            Assert.IsTrue(designers.Length >= 7, "Expected the KeeFetch designer files under " + root + ".");
+
+            foreach (string path in designers)
+            {
+                string source = File.ReadAllText(path);
+                if (!source.Contains("AutoScaleMode.Font"))
+                    continue;
+
+                StringAssert.Contains(source,
+                    "AutoScaleDimensions = new System.Drawing.SizeF(6F, 13F);",
+                    Path.GetFileName(path) + " scales by font but declares no design baseline.");
+            }
+        }
+
+        private static bool IsBuildOrTestPath(string root, string path)
+        {
+            string relative = path.Substring(root.Length).TrimStart(Path.DirectorySeparatorChar)
+                .Replace(Path.DirectorySeparatorChar, '/');
+            string first = relative.Split('/')[0];
+            return relative.Contains("/bin/") || relative.Contains("/obj/") ||
+                first == "bin" || first == "obj" || first == "KeeFetch.Tests" ||
+                first == "artifacts" || first.StartsWith(".", StringComparison.Ordinal);
         }
 
         private static IEnumerable<Form> CreateForms()
@@ -250,7 +288,7 @@ namespace KeeFetch.Tests
                 return false;
 
             return control is ButtonBase || control is TextBoxBase ||
-                control is ComboBox || control is ListBox ||
+                control is ComboBox || control is ListBox || control is ListView ||
                 control is NumericUpDown || control is LinkLabel ||
                 control is TabControl;
         }

@@ -1,4 +1,5 @@
 using System;
+using System.Drawing;
 using System.Linq;
 using System.Reflection;
 using System.Windows.Forms;
@@ -58,6 +59,66 @@ namespace KeeFetch.Tests
                 Assert.IsTrue(tabs.Right <= form.ClientSize.Width);
                 Assert.IsTrue(cancel.Bottom <= form.ClientSize.Height);
             }
+        }
+
+        [TestMethod]
+        [DataRow(1.0f)]
+        [DataRow(1.5f)]
+        public void SettingsForm_PrefixFillsItsColumnAtMinimumWindowSize(float scale)
+        {
+            using (var form = NewForm())
+            {
+                TabPage page = ShowPageAtMinimumSize(form, "tabDownloads", scale);
+                TextBox prefix = Find<TextBox>(page, "txtIconNamePrefix");
+                var table = (TableLayoutPanel)prefix.Parent;
+                int columnWidth = table.GetColumnWidths()[table.GetColumn(prefix)];
+                Assert.AreEqual(columnWidth - prefix.Margin.Horizontal, prefix.Width,
+                    "The prefix editor must expand to the available column width.");
+                Assert.IsTrue(prefix.ClientSize.Width >= TextRenderer.MeasureText(prefix.Text, prefix.Font).Width,
+                    "The default icon name prefix must fit when the Downloads tab opens.");
+                Assert.IsTrue(prefix.Parent.DisplayRectangle.Contains(prefix.Bounds));
+            }
+        }
+
+        [TestMethod]
+        [DataRow(1.0f)]
+        [DataRow(1.5f)]
+        public void SettingsForm_TimeoutValueFitsAtMinimumWindowSize(float scale)
+        {
+            using (var form = NewForm())
+            {
+                TabPage page = ShowPageAtMinimumSize(form, "tabAdvanced", scale);
+                NumericUpDown timeout = Find<NumericUpDown>(page, "numTimeout");
+                TextBox editor = timeout.Controls.OfType<TextBox>().Single();
+                Assert.IsTrue(editor.ClientSize.Width >= TextRenderer.MeasureText("60", editor.Font).Width,
+                    "The timeout value must fit beside the spinner buttons.");
+                Assert.IsTrue(timeout.Parent.DisplayRectangle.Contains(timeout.Bounds));
+            }
+        }
+
+        [TestMethod]
+        public void SettingsForm_SaveKeepsTheRetiredProfileNoticePending()
+        {
+            var ace = new AceCustomConfig();
+            ace.SetString("KeeFetch.FetchProfileId", "max-coverage");
+            ace.SetBool("KeeFetch.HasSeenFirstRunDisclosure", true);
+            var migrated = new Configuration(ace);
+            Assert.AreEqual("everyday", migrated.FetchProfileId);
+
+            using (var form = new SettingsForm(migrated))
+            {
+                InvokeHandler(form, "btnSave_Click");
+                Assert.AreEqual(DialogResult.OK, form.DialogResult);
+            }
+
+            Assert.IsFalse(migrated.HasSeenFirstRunDisclosure,
+                "The first download must still explain why Precise is gone.");
+            Assert.AreEqual("Precise", migrated.RetiredProfileName);
+
+            var regular = new Configuration(new AceCustomConfig());
+            using (var form = new SettingsForm(regular))
+                InvokeHandler(form, "btnSave_Click");
+            Assert.IsTrue(regular.HasSeenFirstRunDisclosure);
         }
 
         [TestMethod]
@@ -121,7 +182,9 @@ namespace KeeFetch.Tests
                 Assert.AreEqual("Advanced", tabs.SelectedTab.Text);
                 Assert.IsTrue(summary.Visible);
                 StringAssert.Contains(summary.Text, "Connection timeout is invalid.");
-                Assert.IsFalse(string.IsNullOrWhiteSpace(summary.AccessibleName));
+                // Screen readers must hear the errors, not a fixed caption.
+                StringAssert.Contains(summary.AccessibilityObject.Name, "Connection timeout is invalid.");
+                Assert.IsFalse(string.IsNullOrWhiteSpace(summary.AccessibleDescription));
                 Assert.IsTrue(Find<NumericUpDown>(advanced, "numTimeout").ContainsFocus);
             }
         }
@@ -177,6 +240,16 @@ namespace KeeFetch.Tests
         private static SettingsForm NewForm()
         {
             return new SettingsForm(new Configuration(new AceCustomConfig()));
+        }
+
+        private static TabPage ShowPageAtMinimumSize(SettingsForm form, string name, float scale)
+        {
+            form.Scale(new SizeF(scale, scale));
+            form.Size = form.MinimumSize;
+            form.Show();
+            TabControl tabs = GetField<TabControl>(form, "tabSettings");
+            tabs.SelectedTab = tabs.TabPages[name];
+            return tabs.SelectedTab;
         }
 
         private static T GetField<T>(SettingsForm form, string name) where T : class

@@ -1,0 +1,42 @@
+{
+  "schema": 2,
+  "source": "FetchProfileCatalog.ManagedProfiles",
+  "profiles": [
+    {
+      "id": "everyday",
+      "displayName": "Balanced",
+      "description": "tries 3 icon source(s) in order (the site itself, Google, Twenty Icons) within a 15s total budget; stops as soon as a strong resolver returns a high-confidence icon.",
+      "intendedUse": "Default everyday use balancing coverage and speed",
+      "providerIds": [
+        "direct-site",
+        "google",
+        "twenty-icons"
+      ],
+      "primaryTimeoutMs": 4000,
+      "fallbackTimeoutMs": 2500,
+      "cumulativeTimeoutMs": 15000,
+      "allowSyntheticFallbacks": false,
+      "stopAfterStrongResolved": true,
+      "allowAndroidStoreLookup": true,
+      "isVisible": true,
+      "evidenceReport": "docs/benchmarks/v1.3-provider-study.md"
+    },
+    {
+      "id": "privacy",
+      "displayName": "Privacy",
+      "description": "tries 1 icon source(s) in order (the site itself) within a 22s total budget; stops as soon as a strong resolver returns a high-confidence icon.",
+      "intendedUse": "Privacy-sensitive fetching without third-party providers",
+      "providerIds": [
+        "direct-site"
+      ],
+      "primaryTimeoutMs": 6000,
+      "fallbackTimeoutMs": 3500,
+      "cumulativeTimeoutMs": 22000,
+      "allowSyntheticFallbacks": false,
+      "stopAfterStrongResolved": true,
+      "allowAndroidStoreLookup": false,
+      "isVisible": true,
+      "evidenceReport": "docs/benchmarks/v1.3-provider-study.md"
+    }
+  ]
+}

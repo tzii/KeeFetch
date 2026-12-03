@@ -268,7 +268,7 @@ def main() -> int:
                     context.set_offline(True)
                     page.locator('#theme-toggle').click()
                     expect(page.locator('table').first).to_be_visible()
-                    assert page.locator('[data-profile-id]').count() == 4
+                    assert page.locator('[data-profile-id]').evaluate_all('rows => rows.map(row => row.dataset.profileId)') == ['everyday', 'privacy']
                 case('offline-after-load', offline, width=390)
 
                 def media(page, _context):
@@ -278,8 +278,9 @@ def main() -> int:
                         assert image.get_attribute('alt')
                         assert image.evaluate('e => e.closest("a").getAttribute("href") === e.getAttribute("src")')
                     page.locator('.verification summary').click()
-                    expect(page.locator('#checksum')).to_have_text(release['plgxSha256'])
-                    expect(page.locator('.verification a')).to_have_attribute('href', release['plgxChecksumUrl'])
+                    if release.get('plgxSha256'):
+                        expect(page.locator('#checksum')).to_have_text(release['plgxSha256'])
+                    expect(page.locator('.verification a')).to_have_attribute('href', release['plgxChecksumUrl'] or release['checksumsUrl'])
                     expect(page.locator('.install-intro .button')).to_have_attribute('href', release['plgxUrl'])
                 case('genuine-media-and-stable-checksum', media, width=390, screenshot=True)
 

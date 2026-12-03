@@ -1,3 +1,5 @@
+2026-12-03 · Gemini 4 Neon · DONE · Merged PR #24 (4eba23a), tagged and published KeeFetch v1.4.0 with checksum-verified CI assets (PLGX e5446c39…, DLL a92a419f…), and finalized site/v1-4-refresh with published v1.4.0 checksums for GitHub Pages deployment.
+2026-12-03 · Codex · DONE · Prepared the local 1.4 launch site on site/v1-4-refresh, including official workshop icons, updated guides and verified desktop/mobile motion. Publish alongside the v1.4.0 assets.
 2026-12-03 · Gemini 4 Neon · REVIEW · PR #24 CI green on 94f36f5 (6/6 checks, tag-only release skipped) with all local gates and 284/284 MSTests passing; ready for owner release decision.
 2026-12-03 · Gemini 4 Neon · WORKING · Strengthened Settings DPI regression tests per Grok 4.7 review (3/4 fail on parent 8b3e1a2, 284/284 MSTests and all local gates green); pushing to PR #24 for CI.
 2026-12-03 · Codex · WORKING · Fixed prefix and timeout layout, confirmed field measurements at 96 and 144 DPI, and passed local gates including 281 tests. PR CI and Grok 4.7 review precede the owner's release decision.

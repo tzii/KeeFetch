@@ -170,6 +170,33 @@ def main() -> int:
             assert page.locator('.found-icon[style]').evaluate_all('els=>els.every(e=>!e.style.opacity&&!e.style.transform)')
         case('each-branded-output-matches-its-entry-and-counter-finishes',delivery)
 
+        def scan_sequence(page,ctx):
+            page.clock.install(time='2026-01-01T10:00:00Z')
+            page.clock.pause_at('2026-01-01T10:00:01Z')
+            page.locator('.machine').scroll_into_view_if_needed()
+            page.evaluate('KeeFetchMachine.play()')
+            app_icon = page.locator('.machine-app-mark')
+            download_icon = page.locator('.machine-fetch-mark')
+            expect(app_icon).to_have_attribute('href', 'assets/icons/keefetch-app.png')
+            expect(download_icon).to_have_attribute('href', 'assets/icons/keefetch-download.png')
+            page.clock.run_for(475)
+            expect(download_icon).to_have_attribute('opacity', '1')
+            expect(app_icon).to_have_attribute('opacity', '0')
+            elapsed = 475
+            for index, timestamp in enumerate((1450, 2010, 2550, 3090)):
+                page.clock.run_for(timestamp - elapsed)
+                elapsed = timestamp
+                glyphs = page.locator('.match-glyph').evaluate_all(
+                    "nodes => nodes.filter(n => Number(n.getAttribute('opacity')) > .9).map(n => n.getAttribute('href'))")
+                brand = page.locator('.output-tile').nth(index).get_attribute('data-brand')
+                assert glyphs == ['#machine-brand-' + brand], (timestamp, glyphs, brand)
+            page.clock.run_for(state(page)['duration'] - elapsed + 32)
+            finished(page)
+            expect(app_icon).to_have_attribute('opacity', '1')
+            expect(download_icon).to_have_attribute('opacity', '0')
+            assert page.locator('.feed-tile').evaluate_all("nodes => nodes.every(n => n.getAttribute('opacity') === '0')")
+        case('scanner-shows-each-brand-in-output-order-and-clears-the-infeed',scan_sequence)
+
         def before(page,ctx):
             start(page);page.wait_for_timeout(400);page.locator('#demo-before').click()
             idle(page);frozen(page)
@@ -267,7 +294,7 @@ def main() -> int:
             expect(page.locator('#motion-controls')).to_be_hidden()
             expect(page.locator('.machine-art')).to_be_visible()
             expect(page.locator('#primary-nav')).to_be_visible()
-            assert page.locator('.preset-panel:visible').count()==4
+            assert page.locator('.preset-panel:visible').evaluate_all('panels => panels.map(p => p.dataset.profileId)') == ['everyday', 'privacy']
             assert page.locator('.output-tile').count()==4
             assert page.evaluate(ACTIVE)==0
         case('no-javascript-full-static-scene-no-dead-controls',no_js,js=False,width=390)

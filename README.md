@@ -31,24 +31,40 @@ Open **Tools → KeeFetch → Settings...** to change profiles, adjust downloads
 
 ## See it in KeePass
 
-Screenshots from v1.3. More on the [website](https://tzii.github.io/KeeFetch/#screenshots).
+Captured from KeeFetch 1.4 on Windows (results shot from 1.4.1). Stills stay static until you choose to play a walkthrough clip: [single-entry fetch (MP4, 10 s)](site/assets/media/single-entry.mp4) · [first run and group fetch (MP4, 26 s)](site/assets/media/first-run-and-group.mp4) · [fetch and undo (MP4, 25 s)](site/assets/media/undo-a-run.mp4). More on the [website](https://tzii.github.io/KeeFetch/#screenshots).
+
+### Fetch one entry in a click
+
+![KeePass entry context menu highlighting KeeFetch - Download Favicons.](site/assets/media/entry-menu.png)
+
+[Watch single-entry demo (MP4, 10 s)](site/assets/media/single-entry.mp4)
 
 ### Choose a profile on the first run
 
-![KeeFetch first-run dialog with Balanced selected and the third-party request disclosure visible.](site/assets/media/first-run.png)
+![KeeFetch first-run dialog with Balanced selected via radio buttons and the third-party request disclosure visible.](site/assets/media/first-run.png)
 
-### Check the result
+[Watch first-run and group fetch demo (MP4, 26 s)](site/assets/media/first-run-and-group.mp4)
 
-![KeeFetch completion dialog: Privacy profile, six entries updated, zero not-found results, errors or cancellations.](site/assets/media/completion-summary.png)
+### Review results, retry misses, or undo the whole run
+
+![KeeFetch 1.4.1 results dialog: 27 of 31 entries updated, 1 skipped, 1 without an icon, 2 without a web address, with Export diagnostics, Copy summary, Retry 1 entry, and Undo this run.](site/assets/media/completion-summary.png)
+
+![KeePass Everyday group populated with fetched website icons for GitHub, Reddit, Discord, Steam, and Wikipedia.](site/assets/media/icons-everyday.png)
+
+[Watch fetch and undo demo (MP4, 25 s)](site/assets/media/undo-a-run.mp4)
 
 <details>
-<summary><strong>Settings: overview and providers</strong></summary>
+<summary><strong>Settings tabs (Overview, Downloads, Providers, Advanced)</strong></summary>
 
-The Overview tab selects a profile. The Providers tab shows the provider controls used when configuring Custom.
+![Settings Overview with the Balanced profile selected.](site/assets/media/settings-overview.png)
 
-![Settings Overview with the Privacy profile selected.](site/assets/media/settings-overview.png)
+![Settings Downloads showing scheme normalization, title guessing off by default, skipping existing custom icons, auto-save, max icon size, and icon name prefix.](site/assets/media/settings-downloads.png)
 
-![Settings Providers showing the available providers and ordering controls.](site/assets/media/settings-providers.png)
+![Settings Providers showing the managed Balanced provider order and Customize button.](site/assets/media/settings-providers.png)
+
+![Settings Providers in Custom mode with provider checkboxes, Move up, Move down, and Reset controls.](site/assets/media/settings-providers-custom.png)
+
+![Settings Advanced showing connection timeout, private-host self-signed TLS option, and fallback setting.](site/assets/media/settings-advanced.png)
 
 </details>
 

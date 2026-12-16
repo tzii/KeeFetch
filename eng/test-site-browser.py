@@ -273,7 +273,7 @@ def main() -> int:
 
                 def media(page, _context):
                     visit(page)
-                    assert page.locator('#screenshots img').count() == 4
+                    assert page.locator('#screenshots img').count() == 6
                     for image in page.locator('#screenshots img').all():
                         assert image.get_attribute('alt')
                         assert image.evaluate('e => e.closest("a").getAttribute("href") === e.getAttribute("src")')

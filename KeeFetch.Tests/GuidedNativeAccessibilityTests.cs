@@ -189,7 +189,7 @@ namespace KeeFetch.Tests
         {
             yield return new SettingsForm(new Configuration(new AceCustomConfig()));
             yield return new FirstRunForm("everyday");
-            yield return new CompletionForm(CompletionResult(), true);
+            yield return new CompletionForm(CompletionResult());
         }
 
         private static BatchRunResult CompletionResult()

@@ -1,7 +1,10 @@
 using System;
+using System.Linq;
+using System.Net.Http;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows.Forms;
 using KeeFetch.Batch;
 using KeeFetch.IconSelection;
 using KeePass.App.Configuration;
@@ -142,6 +145,113 @@ namespace KeeFetch.Tests
         }
 
         [TestMethod]
+        [DataRow("")]
+        [DataRow("file:///C:/Example.txt")]
+        [DataRow("cmd://example")]
+        public void ProcessEntry_BlankAndNonWebAddressesNeedNeitherFailureNorRetry(string url)
+        {
+            var entry = new PwEntry(true, true);
+            entry.Strings.Set(PwDefs.UrlField, new ProtectedString(false, url));
+            BatchProgressSnapshot progress;
+            BatchEntryOutcome outcome = ProcessWithoutNetwork(entry, false, out progress);
+
+            Assert.AreEqual(BatchEntryStatus.InvalidInput, outcome.Status);
+            Assert.AreEqual(1, progress.InvalidInputCount);
+            Assert.AreEqual(0, progress.ErrorCount);
+            Assert.AreEqual(1, progress.ProcessedCount);
+            Assert.AreEqual("Processed 1 of 1 — updated 0, skipped 0, not found 0, errors 0, no web address 1",
+                FaviconDialog.BuildProgressText(progress));
+            var result = new BatchRunResult(new[] { outcome }, false, TimeSpan.Zero, "everyday", null, null);
+            Assert.AreEqual(0, result.RetryEntries.Count);
+            using (var form = new CompletionForm(result))
+            {
+                var hint = (Label)form.Controls.Find("lblHint", true).Single();
+                StringAssert.Contains(hint.Text, "skips blank and non-web addresses");
+            }
+        }
+
+        private sealed class PendingRequestHandler : HttpMessageHandler
+        {
+            public readonly TaskCompletionSource<bool> Started =
+                new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
+                CancellationToken token)
+            {
+                Started.TrySetResult(true);
+                await Task.Delay(Timeout.Infinite, token).ConfigureAwait(false);
+                throw new InvalidOperationException("The pending request must end through cancellation.");
+            }
+        }
+
+        [TestMethod]
+        [DoNotParallelize]
+        public async Task MixedWorkers_CancelDuringRequest_PreserveCompletedCountsAndOrder()
+        {
+            var entries = new[] { "https://example.com/", "", "file:///C:/Example.txt", "cmd://example", "" }
+                .Select(url =>
+                {
+                    var entry = new PwEntry(true, true);
+                    entry.Strings.Set(PwDefs.UrlField, new ProtectedString(false, url));
+                    return entry;
+                }).ToArray();
+            entries[4].CustomIconUuid = new PwUuid(true);
+            var dialog = new FaviconDialog(null, new Configuration(new AceCustomConfig()), entries, true);
+            Invoke(dialog, "ResetRunState");
+            var handler = new PendingRequestHandler();
+            FaviconDownloader.ClearCache();
+            SharedHttp.ReplaceClientForTests(new HttpClient(handler));
+            try
+            {
+                using (var cancel = new CancellationTokenSource())
+                {
+                    typeof(FaviconDialog).GetField("cts", BindingFlags.Instance | BindingFlags.NonPublic)
+                        .SetValue(dialog, cancel);
+                    Task work = dialog.DoWork(null, cancel.Token);
+                    Task deadline = Task.Delay(TimeSpan.FromSeconds(10));
+                    try
+                    {
+                        // Hold the real HTTP worker at the handler while the other entries finish.
+                        Assert.AreSame(handler.Started.Task, await Task.WhenAny(handler.Started.Task, deadline));
+                        while (dialog.GetProgressSnapshot(false).ProcessedCount < 4 && !deadline.IsCompleted)
+                            await Task.Delay(1);
+                        var running = dialog.GetProgressSnapshot(false);
+                        Assert.IsFalse(work.IsCompleted);
+                        Assert.AreEqual(4, running.ProcessedCount);
+                        Assert.AreEqual(3, running.InvalidInputCount);
+                        Assert.AreEqual(1, running.SkippedCount);
+                        Assert.AreEqual(0, running.ErrorCount);
+                    }
+                    finally
+                    {
+                        cancel.Cancel();
+                        try { await work; }
+                        catch (OperationCanceledException) { }
+                    }
+                    Assert.IsTrue(work.IsCanceled);
+                    var final = dialog.GetProgressSnapshot(true);
+                    StringAssert.StartsWith(FaviconDialog.BuildProgressText(final), "Cancelled after 4 of 5");
+                    var outcomes = GetOutcomes(dialog);
+                    Assert.IsTrue(outcomes.All(o => o != null));
+                    var result = FaviconDialog.BuildBatchRunResult(entries, outcomes, true, TimeSpan.Zero,
+                        "everyday", null, null);
+                    CollectionAssert.AreEqual(new[] { BatchEntryStatus.Cancelled, BatchEntryStatus.InvalidInput,
+                        BatchEntryStatus.InvalidInput, BatchEntryStatus.InvalidInput, BatchEntryStatus.Skipped },
+                        result.Outcomes.Select(o => o.Status).ToArray());
+                    Assert.AreEqual(result.TotalCount - result.CancelledCount, final.ProcessedCount);
+                    Assert.AreEqual(result.InvalidInputCount, final.InvalidInputCount);
+                    Assert.AreEqual(0, result.RecoverableErrorCount);
+                    Assert.AreEqual(0, result.RetryEntries.Count);
+                }
+            }
+            finally
+            {
+                SharedHttp.ResetClientForTests();
+                FaviconDownloader.ClearCache();
+            }
+        }
+
+        [TestMethod]
         public void LegacyConstructor_FollowsTheSkipSetting()
         {
             var config = new Configuration(new AceCustomConfig());
@@ -157,6 +267,13 @@ namespace KeeFetch.Tests
 
         private static BatchEntryOutcome ProcessWithoutNetwork(PwEntry entry, bool skipExisting)
         {
+            BatchProgressSnapshot progress;
+            return ProcessWithoutNetwork(entry, skipExisting, out progress);
+        }
+
+        private static BatchEntryOutcome ProcessWithoutNetwork(PwEntry entry, bool skipExisting,
+            out BatchProgressSnapshot progress)
+        {
             var config = new Configuration(new AceCustomConfig());
             config.UseTitleField = false;
             var dialog = new FaviconDialog(null, config, new[] { entry }, skipExisting);
@@ -167,11 +284,17 @@ namespace KeeFetch.Tests
             ((Task)process.Invoke(dialog, new object[] { 0, entry, null, CancellationToken.None }))
                 .GetAwaiter().GetResult();
 
-            BatchEntryOutcome[] outcomes = (BatchEntryOutcome[])typeof(FaviconDialog)
-                .GetField("outcomes", BindingFlags.Instance | BindingFlags.NonPublic)
-                .GetValue(dialog);
+            progress = dialog.GetProgressSnapshot(true);
+            BatchEntryOutcome[] outcomes = GetOutcomes(dialog);
             Assert.IsNotNull(outcomes[0]);
             return outcomes[0];
+        }
+
+        private static BatchEntryOutcome[] GetOutcomes(FaviconDialog dialog)
+        {
+            return (BatchEntryOutcome[])typeof(FaviconDialog)
+                .GetField("outcomes", BindingFlags.Instance | BindingFlags.NonPublic)
+                .GetValue(dialog);
         }
 
         private static PwDatabase NewDatabase()

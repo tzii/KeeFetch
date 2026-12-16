@@ -37,7 +37,7 @@ namespace KeeFetch
         private int skippedCount;
         private int notFoundCount;
         private int errorCount;
-        private int processedCount;
+        private int invalidInputCount;
         private int pendingIconUpdateCount;
         private bool dbModified;
         private BatchEntryOutcome[] outcomes;
@@ -120,7 +120,8 @@ namespace KeeFetch
 
             try
             {
-                var workTask = Task.Run(() => DoWork(cts.Token), cts.Token);
+                PwDatabase database = host.Database;
+                var workTask = Task.Run(() => DoWork(database, cts.Token), cts.Token);
 
                 while (!workTask.IsCompleted)
                 {
@@ -175,7 +176,7 @@ namespace KeeFetch
             skippedCount = 0;
             notFoundCount = 0;
             errorCount = 0;
-            processedCount = 0;
+            invalidInputCount = 0;
             pendingIconUpdateCount = 0;
             dbModified = false;
             outcomes = new BatchEntryOutcome[totalCount];
@@ -193,7 +194,7 @@ namespace KeeFetch
             lock (errorLogLock) { errorLog.Clear(); }
         }
 
-        private async Task DoWork(CancellationToken token)
+        internal async Task DoWork(PwDatabase db, CancellationToken token)
         {
             FaviconDownloader.SetupTls();
 
@@ -202,8 +203,6 @@ namespace KeeFetch
 
             try
             {
-                PwDatabase db = host.Database;
-
                 using (var semaphore = new SemaphoreSlim(MaxConcurrency, MaxConcurrency))
                 {
                     var tasks = new List<Task>();
@@ -529,13 +528,26 @@ namespace KeeFetch
 
         private void UpdateProgressDisplay(bool isComplete)
         {
-            int currentProcessed = Interlocked.CompareExchange(ref processedCount, 0, 0);
-            int pct = totalCount > 0 ? (int)(currentProcessed * 100.0 / totalCount) : 100;
+            BatchProgressSnapshot snapshot = GetProgressSnapshot(isComplete);
+            int pct = totalCount > 0 ? (int)(snapshot.ProcessedCount * 100.0 / totalCount) : 100;
             uint progressValue = (uint)Math.Min(Math.Max(pct, 0), 100);
+            string progressText = BuildProgressText(snapshot);
 
+            logger.SetProgress(progressValue);
+            if (!string.Equals(lastProgressText, progressText, StringComparison.Ordinal))
+            {
+                lastProgressText = progressText;
+                logger.SetText(progressText,
+                    snapshot.CancellationRequested ? LogStatusType.Warning : LogStatusType.Info);
+            }
+        }
+
+        internal BatchProgressSnapshot GetProgressSnapshot(bool isComplete)
+        {
             int currentSuccess = Interlocked.CompareExchange(ref successCount, 0, 0);
             int currentSkipped = Interlocked.CompareExchange(ref skippedCount, 0, 0);
             int currentNotFound = Interlocked.CompareExchange(ref notFoundCount, 0, 0);
+            int currentInvalid = Interlocked.CompareExchange(ref invalidInputCount, 0, 0);
             int currentErrors = Interlocked.CompareExchange(ref errorCount, 0, 0);
             int currentPending = Interlocked.CompareExchange(ref pendingIconUpdateCount, 0, 0);
             bool cancellationRequested = cts != null && cts.IsCancellationRequested;
@@ -545,25 +557,16 @@ namespace KeeFetch
             else if (currentPending > 0)
                 detail = "Applying downloaded icons";
 
-            var snapshot = new BatchProgressSnapshot(
+            return new BatchProgressSnapshot(
                 totalCount,
-                currentProcessed,
                 currentSuccess,
                 currentSkipped,
                 currentNotFound,
+                currentInvalid,
                 currentErrors,
                 cancellationRequested,
                 isComplete,
                 detail);
-            string progressText = BuildProgressText(snapshot);
-
-            logger.SetProgress(progressValue);
-            if (!string.Equals(lastProgressText, progressText, StringComparison.Ordinal))
-            {
-                lastProgressText = progressText;
-                logger.SetText(progressText,
-                    cancellationRequested ? LogStatusType.Warning : LogStatusType.Info);
-            }
         }
 
         private void ApplyDatabaseChanges()
@@ -630,14 +633,14 @@ namespace KeeFetch
                 case BatchEntryStatus.NotFound:
                     Interlocked.Increment(ref notFoundCount);
                     break;
-                case BatchEntryStatus.RecoverableError:
                 case BatchEntryStatus.InvalidInput:
+                    Interlocked.Increment(ref invalidInputCount);
+                    break;
+                case BatchEntryStatus.RecoverableError:
                     Interlocked.Increment(ref errorCount);
                     break;
             }
 
-            if (outcome.Status != BatchEntryStatus.Cancelled)
-                Interlocked.Increment(ref processedCount);
             return true;
         }
 
@@ -670,6 +673,8 @@ namespace KeeFetch
                 snapshot.SkippedCount,
                 snapshot.NotFoundCount,
                 snapshot.ErrorCount);
+            if (snapshot.InvalidInputCount > 0)
+                text += ", no web address " + snapshot.InvalidInputCount;
             if (!string.IsNullOrWhiteSpace(snapshot.Detail))
                 text += Environment.NewLine + snapshot.Detail;
             return text;

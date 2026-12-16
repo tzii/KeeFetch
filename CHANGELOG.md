@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.1] - 2026-12-17
+
+### Fixed
+- Progress and results count entries with blank or non-web addresses separately from download failures.
+- The Result and Icon from columns adjust to their contents when the font or display scaling changes.
+- Undo remains available after a retry if either pass changed icons, including when a single retry succeeds.
+- Copied summaries show how many entries can still be retried from the current dialog.
+
 ## [1.4.0] - 2026-12-03
 
 ### Added

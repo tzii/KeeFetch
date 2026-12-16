@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-## [1.4.1] - Unreleased
+## [1.4.1] - 2026-12-17
 
 ### Fixed
 - Progress and results count entries with blank or non-web addresses separately from download failures.

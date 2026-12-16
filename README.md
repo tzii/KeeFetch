@@ -31,15 +31,19 @@ Open **Tools → KeeFetch → Settings...** to change profiles, adjust downloads
 
 ## See it in KeePass
 
-Captured from KeeFetch 1.4 on Windows. More screenshots and MP4 demos on the [website](https://tzii.github.io/KeeFetch/#screenshots).
+Captured from KeeFetch 1.4 on Windows (results shot from 1.4.1). Stills stay static until you choose to play a walkthrough clip: [single-entry fetch (MP4, 10 s)](site/assets/media/single-entry.mp4) · [first run and group fetch (MP4, 26 s)](site/assets/media/first-run-and-group.mp4) · [fetch and undo (MP4, 25 s)](site/assets/media/undo-a-run.mp4). More on the [website](https://tzii.github.io/KeeFetch/#screenshots).
 
 ### Fetch one entry in a click
 
-![Animated demo: right-clicking Google Cloud in KeePass and choosing KeeFetch - Download Favicons to fetch its icon.](docs/demo-single-entry.gif)
+![KeePass entry context menu highlighting KeeFetch - Download Favicons.](site/assets/media/entry-menu.png)
+
+[Watch single-entry demo (MP4, 10 s)](site/assets/media/single-entry.mp4)
 
 ### Choose a profile on the first run
 
 ![KeeFetch first-run dialog with Balanced selected via radio buttons and the third-party request disclosure visible.](site/assets/media/first-run.png)
+
+[Watch first-run and group fetch demo (MP4, 26 s)](site/assets/media/first-run-and-group.mp4)
 
 ### Review results, retry misses, or undo the whole run
 
@@ -47,14 +51,10 @@ Captured from KeeFetch 1.4 on Windows. More screenshots and MP4 demos on the [we
 
 ![KeePass Everyday group populated with fetched website icons for GitHub, Reddit, Discord, Steam, and Wikipedia.](site/assets/media/icons-everyday.png)
 
+[Watch fetch and undo demo (MP4, 25 s)](site/assets/media/undo-a-run.mp4)
+
 <details>
-<summary><strong>More demos and Settings tabs (Undo clip, Overview, Downloads, Providers, Advanced)</strong></summary>
-
-#### Undo a batch run
-
-![Animated demo: downloading five icons in the Work group, reviewing Results, and clicking Undo this run to restore the previous icons.](docs/demo-undo.gif)
-
-#### Settings
+<summary><strong>Settings tabs (Overview, Downloads, Providers, Advanced)</strong></summary>
 
 ![Settings Overview with the Balanced profile selected.](site/assets/media/settings-overview.png)
 

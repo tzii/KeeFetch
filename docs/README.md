@@ -19,10 +19,7 @@ Dated plans and validation reports describe the state at the time they were writ
 |------|-------------|
 | `assets/keefetch-banner.svg` | Original, code-authored README banner matching the official website; no external assets or scripts |
 | `../site/assets/media/*.png` | Native 150% DPI v1.4/v1.4.1 first-run, settings, menus, populated groups, confirmation, and results captures shared with the website |
-| `../site/assets/media/*.mp4` | Native v1.4 MP4 walkthrough clips (`first-run-and-group.mp4`, `single-entry.mp4`, `undo-a-run.mp4`) for the website |
-| `demo-single-entry.gif` | v1.4 README demo: single-entry right-click favicon fetch (< 2 MB) |
-| `demo-first-run-group.gif` | v1.4 README demo: first-run profile choice and group fetch (< 2 MB) |
-| `demo-undo.gif` | v1.4 README demo: group fetch followed by Undo this run (< 2 MB) |
+| `../site/assets/media/*.mp4` | Native v1.4 MP4 walkthrough clips (`first-run-and-group.mp4`, `single-entry.mp4`, `undo-a-run.mp4`) linked from the README and website |
 | `usage-single.gif` | Legacy pre-1.3 single entry demo (retained for archive) |
 | `usage-group.gif` | Legacy pre-1.3 bulk group demo (retained for archive) |
 | `usage-android.gif` | Legacy pre-1.3 Android `androidapp://` mapping demo (retained for archive) |

@@ -434,7 +434,7 @@ namespace KeeFetch
                     return;
 
                 BatchRunResult result = await dialog.RunAsync();
-                CompletionAction action = ShowCompletionResult(result, true);
+                CompletionAction action = ShowCompletionResult(result);
                 if (action == CompletionAction.RetryEligible && !result.WasCancelled &&
                     result.RetryEntries.Count > 0)
                 {
@@ -445,7 +445,7 @@ namespace KeeFetch
                     // The retry belongs to the same batch, so undoing it
                     // reverts the first pass as well.
                     BatchRunResult retryResult = await retryDialog.RunAsync();
-                    if (ShowCompletionResult(retryResult, false) == CompletionAction.Undo)
+                    if (ShowCompletionResult(retryResult, result) == CompletionAction.Undo)
                         UndoRun(retryResult, result);
                 }
                 else if (action == CompletionAction.Undo)
@@ -489,25 +489,25 @@ namespace KeeFetch
             }
         }
 
-        private CompletionAction ShowCompletionResult(BatchRunResult result, bool retryAllowed)
+        private CompletionAction ShowCompletionResult(BatchRunResult result, BatchRunResult firstPass = null)
         {
-            // A single entry that simply got its icon needs no report.
-            if (IsCleanSingleUpdate(result))
+            // A retry still needs a dialog so Undo can cover both passes.
+            if (IsCleanSingleUpdate(result, firstPass))
             {
                 SetStatus(string.Format("KeeFetch updated the icon of '{0}'.", result.Outcomes[0].Title));
                 return CompletionAction.Close;
             }
 
-            using (var form = new CompletionForm(result, retryAllowed))
+            using (var form = new CompletionForm(result, firstPass))
             {
                 form.ShowDialog(host.MainWindow);
                 return form.SelectedAction;
             }
         }
 
-        internal static bool IsCleanSingleUpdate(BatchRunResult result)
+        internal static bool IsCleanSingleUpdate(BatchRunResult result, BatchRunResult firstPass = null)
         {
-            return result != null && !result.WasCancelled && result.TotalCount == 1 &&
+            return firstPass == null && result != null && !result.WasCancelled && result.TotalCount == 1 &&
                 result.UpdatedCount == 1;
         }
 

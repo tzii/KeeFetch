@@ -22,17 +22,17 @@ namespace KeeFetch.Tests
         }
 
         [TestMethod]
-        public void ReleaseCandidate_AssemblyAndUpdateFeedAgreeOnVersion14()
+        public void ReleaseCandidate_AssemblyAndUpdateFeedAgreeOnVersion141()
         {
-            var expected = new Version(1, 4, 0, 0);
+            var expected = new Version(1, 4, 1, 0);
             Assembly assembly = typeof(FetchProfileCatalog).Assembly;
             Assert.AreEqual(expected, assembly.GetName().Version,
-                "The candidate must use the v1.4 assembly version.");
+                "The candidate must use the v1.4.1 assembly version.");
             var fileVersion = (AssemblyFileVersionAttribute)Attribute.GetCustomAttribute(
                 assembly, typeof(AssemblyFileVersionAttribute));
             Assert.IsNotNull(fileVersion);
             Assert.AreEqual(expected, new Version(fileVersion.Version));
-            StringAssert.Contains(SourceFile("CHANGELOG.md"), "## [1.4.0]");
+            StringAssert.Contains(SourceFile("CHANGELOG.md"), "## [1.4.1]");
         }
 
         [TestMethod]
@@ -67,9 +67,9 @@ namespace KeeFetch.Tests
                 SourceFile("site/data/release.json"));
             string stable = (string)release["version"];
             string preview = release.ContainsKey("previewVersion") ? release["previewVersion"] as string : null;
-            Assert.AreEqual("1.4.0", string.IsNullOrEmpty(preview) ? stable : preview,
+            Assert.AreEqual("1.4.1", string.IsNullOrEmpty(preview) ? stable : preview,
                 "The source candidate must be identified independently of the published stable download.");
-            Assert.IsTrue(new Version(stable) <= new Version(1, 4, 0));
+            Assert.IsTrue(new Version(stable) <= new Version(1, 4, 1));
             Assert.AreEqual("v" + stable, release["tag"]);
             Assert.AreEqual("https://github.com/tzii/KeeFetch/releases/tag/v" + stable, release["releaseUrl"]);
             foreach (string format in new[] { "dll", "plgx" })

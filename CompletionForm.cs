@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Drawing;
 using System.Globalization;
 using System.Windows.Forms;
 using KeeFetch.Batch;
@@ -19,8 +20,11 @@ namespace KeeFetch
     {
         private readonly BatchRunResult result;
         private readonly string summaryText;
+        private readonly HashSet<string> resultLabels = new HashSet<string>();
+        private readonly HashSet<string> sourceLabels = new HashSet<string>();
+        private int detailsHeaderWidth;
 
-        public CompletionForm(BatchRunResult result, bool retryAllowed)
+        public CompletionForm(BatchRunResult result, BatchRunResult firstPass = null)
         {
             if (result == null)
                 throw new ArgumentNullException("result");
@@ -30,13 +34,20 @@ namespace KeeFetch
             UiAssets.PrepareDialog(this);
 
             SelectedAction = CompletionAction.Close;
-            summaryText = BuildSummaryText(result);
-            LoadResult(retryAllowed);
+            bool retryAllowed = firstPass == null;
+            bool hasChanges = result.Changes.HasChanges || (firstPass != null && firstPass.Changes.HasChanges);
+            summaryText = BuildSummaryText(result, retryAllowed);
+            LoadResult(retryAllowed, hasChanges);
         }
 
         public CompletionAction SelectedAction { get; private set; }
 
-        internal static string BuildSummaryText(BatchRunResult result)
+        private static int AvailableRetryCount(BatchRunResult result, bool retryAllowed)
+        {
+            return retryAllowed && !result.WasCancelled ? result.RetryEntries.Count : 0;
+        }
+
+        internal static string BuildSummaryText(BatchRunResult result, bool retryAllowed = true)
         {
             if (result == null)
                 throw new ArgumentNullException("result");
@@ -49,9 +60,10 @@ namespace KeeFetch
             lines.Add("Updated: " + result.UpdatedCount);
             lines.Add("Skipped: " + result.SkippedCount);
             lines.Add("No icon found: " + result.NotFoundCount);
-            lines.Add("Failed: " + FailedCount(result));
+            lines.Add("No web address: " + result.InvalidInputCount);
+            lines.Add("Failed: " + result.RecoverableErrorCount);
             lines.Add("Cancelled: " + result.CancelledCount);
-            lines.Add("Can be retried: " + result.RetryEntries.Count);
+            lines.Add("Can be retried: " + AvailableRetryCount(result, retryAllowed));
             if (result.WasCancelled)
                 lines.Add("The download was cancelled before it finished.");
             return string.Join(Environment.NewLine, lines.ToArray());
@@ -61,12 +73,14 @@ namespace KeeFetch
         {
             if (result.WasCancelled)
                 return "Download cancelled";
-            if (result.UpdatedCount == 0 && FailedCount(result) == 0 && result.NotFoundCount == 0)
-                return "Nothing to update";
+            if (result.RecoverableErrorCount == 0 && result.NotFoundCount == 0)
+            {
+                if (result.UpdatedCount > 0)
+                    return "Icons downloaded";
+                return result.InvalidInputCount > 0 ? "No web addresses to check" : "Nothing to update";
+            }
             if (result.UpdatedCount == 0)
                 return "No icons were downloaded";
-            if (FailedCount(result) + result.NotFoundCount == 0)
-                return "Icons downloaded";
             return "Some icons could not be downloaded";
         }
 
@@ -80,8 +94,10 @@ namespace KeeFetch
                 parts.Add(result.SkippedCount + " skipped");
             if (result.NotFoundCount > 0)
                 parts.Add(result.NotFoundCount + " without an icon");
-            if (FailedCount(result) > 0)
-                parts.Add(FailedCount(result) + " failed");
+            if (result.InvalidInputCount > 0)
+                parts.Add(result.InvalidInputCount + " without a web address");
+            if (result.RecoverableErrorCount > 0)
+                parts.Add(result.RecoverableErrorCount + " failed");
             if (result.CancelledCount > 0)
                 parts.Add(result.CancelledCount + " not processed");
 
@@ -90,24 +106,27 @@ namespace KeeFetch
                 FormatElapsed(result.Elapsed) + ".";
         }
 
-        private void LoadResult(bool retryAllowed)
+        private void LoadResult(bool retryAllowed, bool hasChanges)
         {
             lblTitle.Text = BuildTitle(result);
             lblSummary.Text = BuildCountsLine(result);
             LoadOutcomes();
+            Shown += delegate { FitOutcomeColumns(); };
+            lstOutcomes.FontChanged += delegate { FitOutcomeColumns(); };
+            lstOutcomes.DpiChangedAfterParent += delegate { FitOutcomeColumns(); };
+            lstOutcomes.ClientSizeChanged += delegate { FitDetailsColumn(); };
 
-            int retryCount = result.RetryEntries.Count;
-            bool canRetry = retryAllowed && !result.WasCancelled && retryCount > 0;
+            int retryCount = AvailableRetryCount(result, retryAllowed);
             btnRetry.Visible = retryAllowed;
-            btnRetry.Enabled = canRetry;
+            btnRetry.Enabled = retryCount > 0;
             btnRetry.Text = retryCount > 0
                 ? string.Format("&Retry {0} {1}", retryCount, retryCount == 1 ? "entry" : "entries")
                 : "&Retry";
             btnRetry.AccessibleName = btnRetry.Text.Replace("&", string.Empty);
 
-            btnUndo.Enabled = result.Changes.HasChanges;
+            btnUndo.Enabled = hasChanges;
             btnExportDiagnostics.Enabled = !result.Diagnostics.IsEmpty;
-            lblHint.Text = BuildHint(result, retryAllowed);
+            lblHint.Text = BuildHint(result, retryAllowed, hasChanges);
             UpdateHintWidth();
             Resize += delegate { UpdateHintWidth(); };
         }
@@ -118,7 +137,7 @@ namespace KeeFetch
             base.OnLayout(levent);
         }
 
-        internal static string BuildHint(BatchRunResult result, bool retryAllowed)
+        private static string BuildHint(BatchRunResult result, bool retryAllowed, bool hasChanges)
         {
             var sentences = new List<string>();
             int retryCount = result.RetryEntries.Count;
@@ -129,8 +148,13 @@ namespace KeeFetch
             else if (retryCount > 0)
                 sentences.Add("Entries still without an icon may have no icon online. Export diagnostics to see why.");
 
-            if (result.Changes.HasChanges)
-                sentences.Add("Undo restores the icons these entries had before.");
+            if (result.InvalidInputCount > 0)
+                sentences.Add("KeeFetch skips blank and non-web addresses.");
+
+            if (hasChanges)
+                sentences.Add(retryAllowed
+                    ? "Undo restores the icons these entries had before."
+                    : "Undo restores icons changed by the original download and the retry.");
 
             return string.Join(" ", sentences.ToArray());
         }
@@ -141,13 +165,20 @@ namespace KeeFetch
             try
             {
                 lstOutcomes.Items.Clear();
+                resultLabels.Clear();
+                sourceLabels.Clear();
                 foreach (BatchEntryOutcome outcome in OrderForDisplay(result.Outcomes))
                 {
                     var item = new ListViewItem(string.IsNullOrEmpty(outcome.Title) ? "(untitled)" : outcome.Title);
-                    item.SubItems.Add(DescribeStatus(outcome.Status));
-                    item.SubItems.Add(outcome.Status == BatchEntryStatus.Updated
+                    string status = DescribeStatus(outcome.Status);
+                    resultLabels.Add(status);
+                    item.SubItems.Add(status);
+                    string source = outcome.Status == BatchEntryStatus.Updated
                         ? DescribeSource(outcome)
-                        : string.Empty);
+                        : string.Empty;
+                    if (source.Length > 0)
+                        sourceLabels.Add(source);
+                    item.SubItems.Add(source);
                     string details = DescribeDetails(outcome);
                     item.SubItems.Add(details);
                     item.ToolTipText = details;
@@ -157,10 +188,50 @@ namespace KeeFetch
             }
             finally
             {
-                // -2 stretches the last column to the list's remaining width.
-                colDetails.Width = -2;
                 lstOutcomes.EndUpdate();
             }
+        }
+
+        private void FitOutcomeColumns()
+        {
+            if (!lstOutcomes.IsHandleCreated)
+                return;
+
+            // Measure against the list's current display, including after a DPI change.
+            using (Graphics graphics = lstOutcomes.CreateGraphics())
+            {
+                int padding = (int)Math.Ceiling(16 * graphics.DpiX / 96F);
+                Func<string, int> measure = text => TextRenderer.MeasureText(graphics, text, lstOutcomes.Font,
+                    Size.Empty, TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix).Width + padding;
+                foreach (ColumnHeader column in lstOutcomes.Columns)
+                {
+                    int headerWidth = measure(column.Text);
+                    if (column == colDetails)
+                        detailsHeaderWidth = headerWidth;
+                    else if (column == colResult || column == colSource)
+                    {
+                        // The native autosizer can still use the old font during FontChanged.
+                        int width = headerWidth;
+                        foreach (string label in column == colResult ? resultLabels : sourceLabels)
+                            width = Math.Max(width, measure(label));
+                        column.Width = width;
+                    }
+                    else if (column.Width < headerWidth)
+                        column.Width = headerWidth;
+                }
+            }
+            FitDetailsColumn();
+        }
+
+        private void FitDetailsColumn()
+        {
+            if (detailsHeaderWidth == 0 || !lstOutcomes.IsHandleCreated)
+                return;
+
+            int remaining = lstOutcomes.ClientSize.Width - colEntry.Width - colResult.Width - colSource.Width;
+            int width = Math.Max(detailsHeaderWidth, remaining);
+            if (colDetails.Width != width)
+                colDetails.Width = width;
         }
 
         /// <summary>Entries that need attention first, then the rest, each group in run order.</summary>
@@ -246,11 +317,6 @@ namespace KeeFetch
             }
 
             return FaviconDiagnostics.RedactUrl(url);
-        }
-
-        private static int FailedCount(BatchRunResult result)
-        {
-            return result.RecoverableErrorCount + result.InvalidInputCount;
         }
 
         internal static string FormatElapsed(TimeSpan elapsed)

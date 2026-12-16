@@ -1,4 +1,5 @@
 using System;
+using System.Drawing;
 using System.Reflection;
 using System.Windows.Forms;
 using KeeFetch.Batch;
@@ -15,7 +16,7 @@ namespace KeeFetch.Tests
         [TestMethod]
         public void CompletionForm_ShowsHeadlineCountsAndOneRowPerEntryProblemsFirst()
         {
-            using (var form = new CompletionForm(SampleResult(false, null, null), true))
+            using (var form = new CompletionForm(SampleResult(false, null, null)))
             {
                 Assert.AreEqual("Some icons could not be downloaded",
                     GetField<Label>(form, "lblTitle").Text);
@@ -38,6 +39,87 @@ namespace KeeFetch.Tests
         }
 
         [TestMethod]
+        public void MissingAddresses_AreNeitherFailuresNorRetryCandidates()
+        {
+            var missing = Outcome("Printer", BatchEntryStatus.InvalidInput);
+            var updated = Outcome("Site", BatchEntryStatus.Updated);
+            var result = Result(missing);
+            Assert.AreEqual("No web addresses to check", CompletionForm.BuildTitle(result));
+            Assert.AreEqual("Icons downloaded", CompletionForm.BuildTitle(Result(missing, updated)));
+            StringAssert.Contains(CompletionForm.BuildCountsLine(result), "1 without a web address");
+            StringAssert.Contains(CompletionForm.BuildSummaryText(result), "Failed: 0");
+            using (var form = new CompletionForm(result))
+            {
+                Assert.IsFalse(GetField<Button>(form, "btnRetry").Enabled);
+                Assert.AreEqual("No web address",
+                    GetField<ListView>(form, "lstOutcomes").Items[0].SubItems[1].Text);
+            }
+        }
+
+        [TestMethod]
+        public void MixedResults_KeepFailureAndRetryCountsSeparateFromMissingAddresses()
+        {
+            var result = Result(Outcome("Blank", BatchEntryStatus.InvalidInput),
+                Outcome("File", BatchEntryStatus.InvalidInput),
+                Outcome("Timeout", BatchEntryStatus.RecoverableError),
+                Outcome("Permanent", BatchEntryStatus.RecoverableError, "Unavailable", false),
+                Outcome("No icon", BatchEntryStatus.NotFound));
+            string summary = CompletionForm.BuildSummaryText(result);
+            StringAssert.Contains(summary, "No web address: 2");
+            StringAssert.Contains(summary, "Failed: 2");
+            StringAssert.Contains(summary, "Can be retried: 2");
+            StringAssert.Contains(CompletionForm.BuildCountsLine(result), "2 without a web address, 2 failed");
+            Assert.AreEqual("Timeout", result.RetryEntries[0].Strings.ReadSafe(PwDefs.TitleField));
+            Assert.AreEqual("No icon", result.RetryEntries[1].Strings.ReadSafe(PwDefs.TitleField));
+            using (var form = new CompletionForm(result))
+                Assert.AreEqual("&Retry 2 entries", GetField<Button>(form, "btnRetry").Text);
+        }
+
+        [TestMethod]
+        public void ResultAndSourceColumns_FitLabelsAndHeadersAfterFontAndSizeChanges()
+        {
+            var result = Result(Outcome("Blank", BatchEntryStatus.InvalidInput),
+                Outcome("Missing", BatchEntryStatus.NotFound), Outcome("Site", BatchEntryStatus.Updated),
+                new BatchEntryOutcome(new PwEntry(true, true), "Third party", "https://example.com/",
+                    BatchEntryStatus.Updated, "twenty-icons", IconTier.SiteCanonical, false, false, 25, ""),
+                Outcome("Cancelled", BatchEntryStatus.Cancelled));
+            using (var small = new Font("Segoe UI", 9F))
+            using (var large = new Font("Segoe UI", 16F))
+            using (var form = new CompletionForm(result))
+            {
+                form.StartPosition = FormStartPosition.Manual;
+                form.Location = new Point(-4000, -4000);
+                form.Show();
+                var list = GetField<ListView>(form, "lstOutcomes");
+                foreach (Font font in new[] { small, large, small })
+                {
+                    list.Font = font;
+                    form.Size = form.MinimumSize;
+                    Application.DoEvents();
+                    using (Graphics graphics = list.CreateGraphics())
+                    {
+                        foreach (ColumnHeader column in list.Columns)
+                            Assert.IsTrue(column.Width >= TextRenderer.MeasureText(graphics, column.Text, font).Width,
+                                column.Text + " header clipped.");
+                        foreach (ListViewItem item in list.Items)
+                        {
+                            for (int i = 1; i <= 2; i++)
+                            {
+                                string text = item.SubItems[i].Text;
+                                Assert.IsTrue(list.Columns[i].Width >= TextRenderer.MeasureText(graphics, text, font).Width,
+                                    text + " clipped at " + font.Size + " pt.");
+                            }
+                        }
+                    }
+                    int before = list.Columns[3].Width;
+                    form.Width += 150;
+                    Application.DoEvents();
+                    Assert.IsTrue(list.Columns[3].Width > before);
+                }
+            }
+        }
+
+        [TestMethod]
         public void CompletionForm_TitleDescribesTheRunWithoutJargon()
         {
             Assert.AreEqual("Download cancelled", CompletionForm.BuildTitle(SampleResult(true, null, null)));
@@ -51,30 +133,61 @@ namespace KeeFetch.Tests
         [TestMethod]
         public void CompletionForm_RetryIsEnabledOnlyForEligibleNonCancelledFirstRun()
         {
-            using (var eligible = new CompletionForm(SampleResult(false, null, null), true))
-            using (var cancelled = new CompletionForm(SampleResult(true, null, null), true))
-            using (var exhausted = new CompletionForm(SampleResult(false, null, null), false))
-            using (var complete = new CompletionForm(CompleteResult(), true))
+            using (var eligible = new CompletionForm(SampleResult(false, null, null)))
+            using (var cancelled = new CompletionForm(SampleResult(true, null, null)))
+            using (var exhausted = new CompletionForm(SampleResult(false, null, null), SampleResult(false, null, null)))
+            using (var complete = new CompletionForm(CompleteResult()))
             {
                 Assert.IsTrue(GetField<Button>(eligible, "btnRetry").Enabled);
                 Assert.AreEqual("&Retry 2 entries", GetField<Button>(eligible, "btnRetry").Text);
                 Assert.IsFalse(GetField<Button>(cancelled, "btnRetry").Enabled);
                 Assert.IsFalse(GetField<Button>(exhausted, "btnRetry").Enabled);
                 Assert.IsFalse(GetField<Button>(complete, "btnRetry").Enabled);
+                StringAssert.Contains(GetField<string>(eligible, "summaryText"), "Can be retried: 2");
+                StringAssert.Contains(GetField<string>(cancelled, "summaryText"), "Can be retried: 0");
+                StringAssert.Contains(GetField<string>(exhausted, "summaryText"), "Can be retried: 0");
                 StringAssert.Contains(GetField<Label>(eligible, "lblHint").Text, "Retry asks");
                 StringAssert.Contains(GetField<Label>(exhausted, "lblHint").Text, "Export diagnostics");
             }
         }
 
         [TestMethod]
-        public void CompletionForm_UndoIsOfferedOnlyWhenTheRunChangedSomething()
+        [DataRow(true, false)]
+        [DataRow(false, true)]
+        [DataRow(true, true)]
+        [DataRow(false, false)]
+        public void Retry_UndoAndHintCoverBothPasses(bool firstChanged, bool retryChanged)
+        {
+            var first = SampleResult(false, null, Changes(firstChanged));
+            var retry = new BatchRunResult(new[] {
+                Outcome("Missing", retryChanged ? BatchEntryStatus.Updated : BatchEntryStatus.NotFound)
+            }, false, TimeSpan.Zero, "everyday", null, Changes(retryChanged));
+
+            Assert.IsFalse(KeeFetchExt.IsCleanSingleUpdate(retry, first));
+            using (var form = new CompletionForm(retry, first))
+            {
+                bool canUndo = firstChanged || retryChanged;
+                Assert.AreEqual(canUndo, GetField<Button>(form, "btnUndo").Enabled);
+                Assert.AreEqual(canUndo, GetField<Label>(form, "lblHint").Text.Contains("original download and the retry"));
+                InvokeHandler(form, "btnUndo_Click");
+                Assert.AreEqual(canUndo ? CompletionAction.Undo : CompletionAction.Close, form.SelectedAction);
+            }
+        }
+
+        private static RunChangeSet Changes(bool changed)
         {
             var changes = new RunChangeSet();
-            changes.RecordChange(new AppliedIconChange(
-                new PwEntry(true, true), PwUuid.Zero, new PwUuid(true), null));
+            if (changed)
+                changes.RecordChange(new AppliedIconChange(
+                    new PwEntry(true, true), PwUuid.Zero, new PwUuid(true), null));
+            return changes;
+        }
 
-            using (var unchanged = new CompletionForm(SampleResult(false, null, null), true))
-            using (var changed = new CompletionForm(SampleResult(false, null, changes), true))
+        [TestMethod]
+        public void CompletionForm_UndoIsOfferedOnlyWhenTheRunChangedSomething()
+        {
+            using (var unchanged = new CompletionForm(SampleResult(false, null, null)))
+            using (var changed = new CompletionForm(SampleResult(false, null, Changes(true))))
             {
                 Assert.IsFalse(GetField<Button>(unchanged, "btnUndo").Enabled);
                 Assert.IsTrue(GetField<Button>(changed, "btnUndo").Enabled);
@@ -92,8 +205,8 @@ namespace KeeFetch.Tests
         {
             var diagnostics = new DiagnosticsReport(new[] { "[#1] url=https://example.com/" }, null, null);
 
-            using (var available = new CompletionForm(SampleResult(false, diagnostics, null), true))
-            using (var unavailable = new CompletionForm(SampleResult(false, null, null), true))
+            using (var available = new CompletionForm(SampleResult(false, diagnostics, null)))
+            using (var unavailable = new CompletionForm(SampleResult(false, null, null)))
             {
                 Assert.IsTrue(GetField<Button>(available, "btnExportDiagnostics").Enabled);
                 Assert.IsFalse(GetField<Button>(unavailable, "btnExportDiagnostics").Enabled);
@@ -106,7 +219,7 @@ namespace KeeFetch.Tests
             // A small screen caps the window width, so at 200% the buttons
             // cannot share one row; the main actions must move to a second
             // row instead of being pushed past the window's left edge.
-            using (var form = new CompletionForm(SampleResult(false, null, null), true))
+            using (var form = new CompletionForm(SampleResult(false, null, null)))
             {
                 form.StartPosition = FormStartPosition.Manual;
                 form.Location = new System.Drawing.Point(-4000, -4000);
@@ -148,6 +261,7 @@ namespace KeeFetch.Tests
                 "Updated: 1" + Environment.NewLine +
                 "Skipped: 0" + Environment.NewLine +
                 "No icon found: 1" + Environment.NewLine +
+                "No web address: 0" + Environment.NewLine +
                 "Failed: 1" + Environment.NewLine +
                 "Cancelled: 0" + Environment.NewLine +
                 "Can be retried: 2",
@@ -187,7 +301,7 @@ namespace KeeFetch.Tests
         [TestMethod]
         public void CompletionForm_CloseIsDefaultAndRetryReturnsExplicitAction()
         {
-            using (var form = new CompletionForm(SampleResult(false, null, null), true))
+            using (var form = new CompletionForm(SampleResult(false, null, null)))
             {
                 Button close = GetField<Button>(form, "btnClose");
                 Button retry = GetField<Button>(form, "btnRetry");
@@ -214,7 +328,7 @@ namespace KeeFetch.Tests
         [TestMethod]
         public void CompletionForm_IsFontScaledAccessibleAndContainedAtMinimumSize()
         {
-            using (var form = new CompletionForm(SampleResult(false, null, null), true))
+            using (var form = new CompletionForm(SampleResult(false, null, null)))
             {
                 Assert.AreEqual(AutoScaleMode.Font, form.AutoScaleMode);
                 Assert.AreEqual(FormBorderStyle.Sizable, form.FormBorderStyle);

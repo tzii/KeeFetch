@@ -18,7 +18,7 @@ namespace KeeFetch.Tests
         public void BuildProgressText_UsesStableRunningWording()
         {
             var snapshot = new BatchProgressSnapshot(
-                10, 4, 2, 1, 1, 0, false, false, null);
+                10, 2, 1, 1, 0, 0, false, false, null);
 
             Assert.AreEqual(
                 "Processed 4 of 10 — updated 2, skipped 1, not found 1, errors 0",
@@ -29,16 +29,16 @@ namespace KeeFetch.Tests
         public void BuildProgressText_DistinguishesCancellingAndCancelled()
         {
             var cancelling = new BatchProgressSnapshot(
-                10, 4, 2, 1, 1, 0, true, false, "Waiting for active requests");
+                10, 2, 1, 1, 0, 0, true, false, "Waiting for active requests");
             var cancelled = new BatchProgressSnapshot(
-                10, 10, 2, 1, 1, 0, true, true, null);
+                10, 2, 1, 1, 0, 0, true, true, null);
 
             Assert.AreEqual(
                 "Cancelling… Processed 4 of 10 — updated 2, skipped 1, not found 1, errors 0" +
                 Environment.NewLine + "Waiting for active requests",
                 FaviconDialog.BuildProgressText(cancelling));
             Assert.AreEqual(
-                "Cancelled after 10 of 10 — updated 2, skipped 1, not found 1, errors 0",
+                "Cancelled after 4 of 10 — updated 2, skipped 1, not found 1, errors 0",
                 FaviconDialog.BuildProgressText(cancelled));
         }
 

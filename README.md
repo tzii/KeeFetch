@@ -31,24 +31,40 @@ Open **Tools → KeeFetch → Settings...** to change profiles, adjust downloads
 
 ## See it in KeePass
 
-Screenshots from v1.3. More on the [website](https://tzii.github.io/KeeFetch/#screenshots).
+Captured from KeeFetch 1.4 on Windows. More screenshots and MP4 demos on the [website](https://tzii.github.io/KeeFetch/#screenshots).
+
+### Fetch one entry in a click
+
+![Animated demo: right-clicking Google Cloud in KeePass and choosing KeeFetch - Download Favicons to fetch its icon.](docs/demo-single-entry.gif)
 
 ### Choose a profile on the first run
 
-![KeeFetch first-run dialog with Balanced selected and the third-party request disclosure visible.](site/assets/media/first-run.png)
+![KeeFetch first-run dialog with Balanced selected via radio buttons and the third-party request disclosure visible.](site/assets/media/first-run.png)
 
-### Check the result
+### Review results, retry misses, or undo the whole run
 
-![KeeFetch completion dialog: Privacy profile, six entries updated, zero not-found results, errors or cancellations.](site/assets/media/completion-summary.png)
+![KeeFetch 1.4.1 results dialog: 27 of 31 entries updated, 1 skipped, 1 without an icon, 2 without a web address, with Export diagnostics, Copy summary, Retry 1 entry, and Undo this run.](site/assets/media/completion-summary.png)
+
+![KeePass Everyday group populated with fetched website icons for GitHub, Reddit, Discord, Steam, and Wikipedia.](site/assets/media/icons-everyday.png)
 
 <details>
-<summary><strong>Settings: overview and providers</strong></summary>
+<summary><strong>More demos and Settings tabs (Undo clip, Overview, Downloads, Providers, Advanced)</strong></summary>
 
-The Overview tab selects a profile. The Providers tab shows the provider controls used when configuring Custom.
+#### Undo a batch run
 
-![Settings Overview with the Privacy profile selected.](site/assets/media/settings-overview.png)
+![Animated demo: downloading five icons in the Work group, reviewing Results, and clicking Undo this run to restore the previous icons.](docs/demo-undo.gif)
 
-![Settings Providers showing the available providers and ordering controls.](site/assets/media/settings-providers.png)
+#### Settings
+
+![Settings Overview with the Balanced profile selected.](site/assets/media/settings-overview.png)
+
+![Settings Downloads showing scheme normalization, title guessing off by default, skipping existing custom icons, auto-save, max icon size, and icon name prefix.](site/assets/media/settings-downloads.png)
+
+![Settings Providers showing the managed Balanced provider order and Customize button.](site/assets/media/settings-providers.png)
+
+![Settings Providers in Custom mode with provider checkboxes, Move up, Move down, and Reset controls.](site/assets/media/settings-providers-custom.png)
+
+![Settings Advanced showing connection timeout, private-host self-signed TLS option, and fallback setting.](site/assets/media/settings-advanced.png)
 
 </details>
 

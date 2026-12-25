@@ -27,6 +27,74 @@ namespace KeeFetch.IconProviders
             "/apple-touch-icon-precomposed.png"
         };
 
+        private static readonly Regex IconLinkRegex = new Regex(
+            @"<link\b[^>]*\brel\s*=\s*[""']?(?:shortcut\s+)?icon[""']?[^>]*>",
+            RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.Compiled);
+
+        private static readonly Regex AppleLinkRegex = new Regex(
+            @"<link\b[^>]*\brel\s*=\s*[""']?apple-touch-icon(?:-precomposed)?[""']?[^>]*>",
+            RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.Compiled);
+
+        private static readonly Regex HrefRegex = new Regex(
+            @"\bhref\s*=\s*[""']?([^""'\s>]+)",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex SizesAttrRegex = new Regex(
+            @"\bsizes\s*=\s*[""']?(\d+)x(\d+)",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex ManifestLinkRegex = new Regex(
+            @"<link\b[^>]*\brel\s*=\s*[""'][^""']*manifest[^""']*[""'][^>]*>",
+            RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.Compiled);
+
+        private static readonly Regex ManifestObjectRegex = new Regex(
+            @"\{[^{}]*""src""\s*:\s*""(?<src>[^""]+)""[^{}]*\}",
+            RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.Compiled);
+
+        private static readonly Regex ManifestSizesRegex = new Regex(
+            @"""sizes""\s*:\s*""(?<sizes>[^""]+)""",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex ManifestSvgRegex = new Regex(
+            @"image/svg\+xml",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex HeadTagRegex = new Regex(
+            @"<head[^>]*>(.*?)</head>",
+            RegexOptions.Singleline | RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex HtmlCommentRegex = new Regex(
+            @"<!--.*?-->",
+            RegexOptions.Singleline | RegexOptions.Compiled);
+
+        private static readonly Regex ScriptTagRegex = new Regex(
+            @"<script[^>]*>.*?</script>",
+            RegexOptions.Singleline | RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex StyleTagRegex = new Regex(
+            @"<style[^>]*>.*?</style>",
+            RegexOptions.Singleline | RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex BaseTagRegex = new Regex(
+            @"<base[^>]+href\s*=\s*[""']([^""']+)[""']",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex OgImagePropFirstRegex = new Regex(
+            @"<meta\b[^>]*\bproperty\s*=\s*[""']?og:image[""']?[^>]*\bcontent\s*=\s*[""']?([^""'\s>]+)",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex OgImageContentFirstRegex = new Regex(
+            @"<meta\b[^>]*\bcontent\s*=\s*[""']?([^""'\s>]+)[^>]*\bproperty\s*=\s*[""']?og:image[""']?",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex SizeTokenRegex = new Regex(
+            @"(\d+)x(\d+)",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+        private static readonly Regex CharsetRegex = new Regex(
+            @"charset\s*=\s*[""']?([^""'\s;>]+)",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
         private static readonly ProviderCapabilities capabilities =
             new ProviderCapabilities("Direct Site", IconTier.SiteCanonical,
                 isThirdParty: false, isSyntheticCapable: false, isPlaceholderProne: false,
@@ -56,6 +124,15 @@ namespace KeeFetch.IconProviders
             var htmlResult = await DownloadDataAsync(origin, htmlTimeout, MaxHtmlBytes,
                 allowPrivateResponse, token).ConfigureAwait(false);
 
+            // Only short-circuit well-known probes when the initial origin itself
+            // could not be reached before ANY HTTP response headers arrived (e.g.
+            // DNS failure or connection refused on the original host). If the origin
+            // returned 403/404/5xx, redirected to a dead host, or reset mid-body
+            // after 200 OK, the origin is reachable and /favicon.ico may still work.
+            if (htmlResult.Data == null && htmlResult.InitialOriginUnreachable && !htmlResult.StatusCode.HasValue)
+                return results;
+
+            List<string> deferredManifestLinks = null;
             if (htmlResult.Data != null)
             {
                 string html = DecodeText(htmlResult.Data);
@@ -63,20 +140,24 @@ namespace KeeFetch.IconProviders
                     ? htmlResult.ResponseUri.AbsoluteUri
                     : origin;
 
-                discoveredLinks.AddRange(ParseIconLinks(html, resolvedBase));
+                var htmlIconLinks = ParseIconLinks(html, resolvedBase);
+                discoveredLinks.AddRange(htmlIconLinks);
 
                 var manifestLinks = ParseManifestLinks(html, resolvedBase);
-                foreach (string manifestUrl in manifestLinks.Take(2))
+                if (manifestLinks.Count > 0)
                 {
-                    token.ThrowIfCancellationRequested();
-                    int manifestTimeout = Math.Min(2500, Math.Max(1000, request.TimeoutMs));
-                    var manifestResult = await DownloadDataAsync(manifestUrl, manifestTimeout,
-                        MaxManifestBytes, allowPrivateResponse, token).ConfigureAwait(false);
-                    if (manifestResult.Data == null)
-                        continue;
-
-                    string manifestJson = DecodeText(manifestResult.Data);
-                    discoveredLinks.AddRange(ParseManifestIcons(manifestJson, manifestUrl));
+                    // If the HTML already advertises a strong raster icon, try those
+                    // candidates first and only fetch manifests as a fallback if none
+                    // produce a decisive canonical icon.
+                    if (HasHighPriorityRasterHint(htmlIconLinks))
+                    {
+                        deferredManifestLinks = manifestLinks;
+                    }
+                    else
+                    {
+                        await AddManifestIconsAsync(manifestLinks, discoveredLinks,
+                            request.TimeoutMs, allowPrivateResponse, token).ConfigureAwait(false);
+                    }
                 }
             }
 
@@ -84,9 +165,89 @@ namespace KeeFetch.IconProviders
 
             int candidateTimeout = Math.Min(2200, Math.Max(1000, request.TimeoutMs));
             results.AddRange(await DownloadCandidatesAsync(request.TargetHost, discoveredLinks,
-                candidateTimeout, allowPrivateResponse, token).ConfigureAwait(false));
+                candidateTimeout, allowPrivateResponse, request.MaxIconSize, token).ConfigureAwait(false));
+
+            if (deferredManifestLinks != null && deferredManifestLinks.Count > 0 &&
+                !HasStrongCanonicalCandidate(results, request.MaxIconSize))
+            {
+                var manifestCandidates = new List<DiscoveredIconLink>();
+                await AddManifestIconsAsync(deferredManifestLinks, manifestCandidates,
+                    request.TimeoutMs, allowPrivateResponse, token).ConfigureAwait(false);
+
+                if (manifestCandidates.Count > 0)
+                {
+                    var alreadyTried = new HashSet<string>(
+                        discoveredLinks.Select(c => GetCanonicalCandidateUrl(c.Url)),
+                        StringComparer.OrdinalIgnoreCase);
+                    var remainingManifestLinks = PrepareCandidateLinks(manifestCandidates)
+                        .Where(c => !alreadyTried.Contains(GetCanonicalCandidateUrl(c.Url)))
+                        .ToList();
+
+                    if (remainingManifestLinks.Count > 0)
+                    {
+                        results.AddRange(await DownloadCandidatesAsync(request.TargetHost,
+                            remainingManifestLinks, candidateTimeout, allowPrivateResponse,
+                            request.MaxIconSize, token).ConfigureAwait(false));
+                    }
+                }
+            }
 
             return results;
+        }
+
+        private async Task AddManifestIconsAsync(List<string> manifestLinks,
+            List<DiscoveredIconLink> destination, int requestTimeoutMs,
+            bool allowPrivateResponse, CancellationToken token)
+        {
+            foreach (string manifestUrl in manifestLinks.Take(2))
+            {
+                token.ThrowIfCancellationRequested();
+                int manifestTimeout = Math.Min(2500, Math.Max(1000, requestTimeoutMs));
+                var manifestResult = await DownloadDataAsync(manifestUrl, manifestTimeout,
+                    MaxManifestBytes, allowPrivateResponse, token).ConfigureAwait(false);
+                if (manifestResult.Data == null)
+                    continue;
+
+                string manifestJson = DecodeText(manifestResult.Data);
+                destination.AddRange(ParseManifestIcons(manifestJson, manifestUrl));
+            }
+        }
+
+        private static bool HasHighPriorityRasterHint(List<DiscoveredIconLink> links)
+        {
+            if (links == null || links.Count == 0)
+                return false;
+
+            foreach (var link in links)
+            {
+                if (link != null && !link.IsSvgHint && link.Tier == IconTier.SiteCanonical &&
+                    (link.Priority == 1 || link.Size >= 128))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static bool HasStrongCanonicalCandidate(List<IconCandidate> candidates, int maxIconSize)
+        {
+            if (candidates == null || candidates.Count == 0)
+                return false;
+
+            int minPreferredSide = Math.Min(128, Math.Max(64, maxIconSize));
+            foreach (var c in candidates)
+            {
+                if (c != null &&
+                    c.Tier == IconTier.SiteCanonical &&
+                    !c.IsSvg &&
+                    !c.IsBlankSuspected &&
+                    c.ConfidenceScore >= 0.96 &&
+                    Math.Max(c.Width, c.Height) >= minPreferredSide)
+                {
+                    return true;
+                }
+            }
+            return false;
         }
 
         internal List<DiscoveredIconLink> PrepareCandidateLinks(IEnumerable<DiscoveredIconLink> links)
@@ -108,59 +269,56 @@ namespace KeeFetch.IconProviders
 
         private async Task<List<IconCandidate>> DownloadCandidatesAsync(string targetHost,
             List<DiscoveredIconLink> discoveredLinks, int candidateTimeout, bool allowPrivateResponse,
-            CancellationToken token)
+            int maxIconSize, CancellationToken token)
         {
             var results = new List<IconCandidate>();
             if (discoveredLinks == null || discoveredLinks.Count == 0)
                 return results;
 
-            int maxConcurrency = Math.Min(MaxCandidateFetchConcurrency, Math.Max(1, discoveredLinks.Count));
-            using (var semaphore = new SemaphoreSlim(maxConcurrency, maxConcurrency))
+            // Fetch priority-ordered candidates in bounded waves. Once a wave
+            // delivers a decisive high-resolution canonical raster icon, skip
+            // lower-priority waves instead of downloading and decoding up to 12 icons.
+            for (int waveStart = 0; waveStart < discoveredLinks.Count; waveStart += MaxCandidateFetchConcurrency)
             {
-                var tasks = new List<Task<CandidateDownloadOutcome>>();
+                token.ThrowIfCancellationRequested();
+                int waveCount = Math.Min(MaxCandidateFetchConcurrency, discoveredLinks.Count - waveStart);
+                var waveTasks = new List<Task<CandidateDownloadOutcome>>(waveCount);
 
-                for (int i = 0; i < discoveredLinks.Count; i++)
+                for (int offset = 0; offset < waveCount; offset++)
                 {
-                    token.ThrowIfCancellationRequested();
-                    await semaphore.WaitAsync(token).ConfigureAwait(false);
-
-                    int order = i;
-                    var link = discoveredLinks[i];
-                    tasks.Add(DownloadCandidateWithSemaphoreAsync(targetHost, link, order,
-                        candidateTimeout, allowPrivateResponse, semaphore, token));
+                    int order = waveStart + offset;
+                    var link = discoveredLinks[order];
+                    waveTasks.Add(DownloadCandidateOnceAsync(targetHost, link, order,
+                        candidateTimeout, allowPrivateResponse, token));
                 }
 
-                CandidateDownloadOutcome[] outcomes = await Task.WhenAll(tasks).ConfigureAwait(false);
+                CandidateDownloadOutcome[] outcomes = await Task.WhenAll(waveTasks).ConfigureAwait(false);
                 foreach (var outcome in outcomes.OrderBy(o => o.Order))
                 {
                     if (outcome.Candidate != null)
                         results.Add(outcome.Candidate);
                 }
+
+                if (HasStrongCanonicalCandidate(results, maxIconSize))
+                    break;
             }
 
             return results;
         }
 
-        private async Task<CandidateDownloadOutcome> DownloadCandidateWithSemaphoreAsync(
+        private async Task<CandidateDownloadOutcome> DownloadCandidateOnceAsync(
             string targetHost, DiscoveredIconLink link, int order, int candidateTimeout,
-            bool allowPrivateResponse, SemaphoreSlim semaphore, CancellationToken token)
+            bool allowPrivateResponse, CancellationToken token)
         {
-            try
-            {
-                token.ThrowIfCancellationRequested();
+            token.ThrowIfCancellationRequested();
 
-                var candidateResult = await DownloadDataAsync(link.Url, candidateTimeout,
-                    MaxIconBytes, allowPrivateResponse, token).ConfigureAwait(false);
-                if (candidateResult.Data == null)
-                    return new CandidateDownloadOutcome(order, null);
+            var candidateResult = await DownloadDataAsync(link.Url, candidateTimeout,
+                MaxIconBytes, allowPrivateResponse, token).ConfigureAwait(false);
+            if (candidateResult.Data == null)
+                return new CandidateDownloadOutcome(order, null);
 
-                var candidate = BuildCandidate(targetHost, link, candidateResult);
-                return new CandidateDownloadOutcome(order, candidate);
-            }
-            finally
-            {
-                semaphore.Release();
-            }
+            var candidate = BuildCandidate(targetHost, link, candidateResult);
+            return new CandidateDownloadOutcome(order, candidate);
         }
 
         internal List<DiscoveredIconLink> ParseIconLinks(string html, string baseUrl)
@@ -172,29 +330,16 @@ namespace KeeFetch.IconProviders
             string head = ExtractHead(html);
             string resolvedBase = ResolveBaseTag(head, baseUrl);
 
-            var iconPattern = new Regex(
-                @"<link\b[^>]*\brel\s*=\s*[""']?(?:shortcut\s+)?icon[""']?[^>]*>",
-                RegexOptions.IgnoreCase | RegexOptions.Singleline);
-
-            var applePattern = new Regex(
-                @"<link\b[^>]*\brel\s*=\s*[""']?apple-touch-icon(?:-precomposed)?[""']?[^>]*>",
-                RegexOptions.IgnoreCase | RegexOptions.Singleline);
-
-            var hrefPattern = new Regex(@"\bhref\s*=\s*[""']?([^""'\s>]+)",
-                RegexOptions.IgnoreCase);
-            var sizePattern = new Regex(@"\bsizes\s*=\s*[""']?(\d+)x(\d+)",
-                RegexOptions.IgnoreCase);
-
-            foreach (Match linkMatch in applePattern.Matches(head))
+            foreach (Match linkMatch in AppleLinkRegex.Matches(head))
             {
-                var hrefMatch = hrefPattern.Match(linkMatch.Value);
+                var hrefMatch = HrefRegex.Match(linkMatch.Value);
                 if (!hrefMatch.Success) continue;
 
                 string href = ResolveUrl(hrefMatch.Groups[1].Value, resolvedBase);
                 if (href == null) continue;
 
                 int iconSize = 180;
-                var sizeMatch = sizePattern.Match(linkMatch.Value);
+                var sizeMatch = SizesAttrRegex.Match(linkMatch.Value);
                 if (sizeMatch.Success)
                 {
                     int w, h;
@@ -215,16 +360,16 @@ namespace KeeFetch.IconProviders
                 });
             }
 
-            foreach (Match linkMatch in iconPattern.Matches(head))
+            foreach (Match linkMatch in IconLinkRegex.Matches(head))
             {
-                var hrefMatch = hrefPattern.Match(linkMatch.Value);
+                var hrefMatch = HrefRegex.Match(linkMatch.Value);
                 if (!hrefMatch.Success) continue;
 
                 string href = ResolveUrl(hrefMatch.Groups[1].Value, resolvedBase);
                 if (href == null) continue;
 
                 int iconSize = 0;
-                var sizeMatch = sizePattern.Match(linkMatch.Value);
+                var sizeMatch = SizesAttrRegex.Match(linkMatch.Value);
                 if (sizeMatch.Success)
                 {
                     int w, h;
@@ -273,16 +418,9 @@ namespace KeeFetch.IconProviders
             string head = ExtractHead(html);
             string resolvedBase = ResolveBaseTag(head, baseUrl);
 
-            var manifestPattern = new Regex(
-                @"<link\b[^>]*\brel\s*=\s*[""'][^""']*manifest[^""']*[""'][^>]*>",
-                RegexOptions.IgnoreCase | RegexOptions.Singleline);
-            var hrefPattern = new Regex(
-                @"\bhref\s*=\s*[""']?([^""'\s>]+)",
-                RegexOptions.IgnoreCase);
-
-            foreach (Match linkMatch in manifestPattern.Matches(head))
+            foreach (Match linkMatch in ManifestLinkRegex.Matches(head))
             {
-                var hrefMatch = hrefPattern.Match(linkMatch.Value);
+                var hrefMatch = HrefRegex.Match(linkMatch.Value);
                 if (!hrefMatch.Success)
                     continue;
 
@@ -302,10 +440,7 @@ namespace KeeFetch.IconProviders
             if (string.IsNullOrWhiteSpace(manifestJson))
                 return results;
 
-            var objectPattern = new Regex(@"\{[^{}]*""src""\s*:\s*""(?<src>[^""]+)""[^{}]*\}",
-                RegexOptions.IgnoreCase | RegexOptions.Singleline);
-
-            foreach (Match match in objectPattern.Matches(manifestJson))
+            foreach (Match match in ManifestObjectRegex.Matches(manifestJson))
             {
                 string objectText = match.Value;
                 string src = match.Groups["src"].Value;
@@ -314,8 +449,7 @@ namespace KeeFetch.IconProviders
                     continue;
 
                 int size = 192;
-                var sizeMatch = Regex.Match(objectText, @"""sizes""\s*:\s*""(?<sizes>[^""]+)""",
-                    RegexOptions.IgnoreCase);
+                var sizeMatch = ManifestSizesRegex.Match(objectText);
                 if (sizeMatch.Success)
                 {
                     int parsed = ParseLargestSize(sizeMatch.Groups["sizes"].Value);
@@ -323,7 +457,7 @@ namespace KeeFetch.IconProviders
                 }
 
                 bool isSvg = resolved.EndsWith(".svg", StringComparison.OrdinalIgnoreCase) ||
-                             Regex.IsMatch(objectText, @"image/svg\+xml", RegexOptions.IgnoreCase);
+                             ManifestSvgRegex.IsMatch(objectText);
 
                 results.Add(new DiscoveredIconLink
                 {
@@ -362,24 +496,20 @@ namespace KeeFetch.IconProviders
         private static string ExtractHead(string html)
         {
             string head = html;
-            var headMatch = Regex.Match(html, @"<head[^>]*>(.*?)</head>",
-                RegexOptions.Singleline | RegexOptions.IgnoreCase);
+            var headMatch = HeadTagRegex.Match(html);
             if (headMatch.Success)
                 head = headMatch.Groups[1].Value;
 
-            head = Regex.Replace(head, @"<!--.*?-->", string.Empty, RegexOptions.Singleline);
-            head = Regex.Replace(head, @"<script[^>]*>.*?</script>", string.Empty,
-                RegexOptions.Singleline | RegexOptions.IgnoreCase);
-            head = Regex.Replace(head, @"<style[^>]*>.*?</style>", string.Empty,
-                RegexOptions.Singleline | RegexOptions.IgnoreCase);
+            head = HtmlCommentRegex.Replace(head, string.Empty);
+            head = ScriptTagRegex.Replace(head, string.Empty);
+            head = StyleTagRegex.Replace(head, string.Empty);
             return head;
         }
 
         private static string ResolveBaseTag(string head, string fallbackBase)
         {
             string resolvedBase = fallbackBase;
-            var baseMatch = Regex.Match(head, @"<base[^>]+href\s*=\s*[""']([^""']+)[""']",
-                RegexOptions.IgnoreCase);
+            var baseMatch = BaseTagRegex.Match(head);
             if (!baseMatch.Success)
                 return resolvedBase;
 
@@ -401,18 +531,9 @@ namespace KeeFetch.IconProviders
 
         private string ParseOgImage(string head, string baseUrl)
         {
-            var ogPattern = new Regex(
-                @"<meta\b[^>]*\bproperty\s*=\s*[""']?og:image[""']?[^>]*\bcontent\s*=\s*[""']?([^""'\s>]+)",
-                RegexOptions.IgnoreCase);
-
-            var match = ogPattern.Match(head);
+            var match = OgImagePropFirstRegex.Match(head);
             if (!match.Success)
-            {
-                ogPattern = new Regex(
-                    @"<meta\b[^>]*\bcontent\s*=\s*[""']?([^""'\s>]+)[^>]*\bproperty\s*=\s*[""']?og:image[""']?",
-                    RegexOptions.IgnoreCase);
-                match = ogPattern.Match(head);
-            }
+                match = OgImageContentFirstRegex.Match(head);
 
             if (!match.Success)
                 return null;
@@ -480,7 +601,7 @@ namespace KeeFetch.IconProviders
             var tokens = sizesValue.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
             foreach (string token in tokens)
             {
-                var m = Regex.Match(token, @"(\d+)x(\d+)", RegexOptions.IgnoreCase);
+                var m = SizeTokenRegex.Match(token);
                 if (!m.Success)
                     continue;
 
@@ -524,18 +645,17 @@ namespace KeeFetch.IconProviders
                 };
             }
 
-            if (!Util.IsValidImage(data))
-                return null;
-
-            byte[] normalized = Util.NormalizeToPng(data);
-            byte[] normalizedPng = normalized ?? data;
-
+            byte[] normalizedPng;
             int width;
             int height;
             string format;
-            Util.TryGetImageInfo(normalizedPng, out width, out height, out format);
+            bool blank;
+            if (!Util.InspectAndNormalizeImage(data, out normalizedPng, out width, out height,
+                out format, out blank))
+            {
+                return null;
+            }
 
-            bool blank = Util.IsProbablyBlankImage(normalizedPng);
             double score = link.BaseConfidence + ComputeSizeScore(width, height);
             if (blank)
                 score -= 0.30;
@@ -579,6 +699,8 @@ namespace KeeFetch.IconProviders
             string currentUrl = url;
             Uri responseUri = null;
             int retryDelayMs = 0;
+            bool sawAnyResponseHeaders = false;
+            bool sawInitialOriginTransportFailure = false;
 
             while (attempt < 2)
             {
@@ -591,10 +713,12 @@ namespace KeeFetch.IconProviders
                 }
 
                 bool shouldRetry = false;
+                bool receivedHeadersThisAttempt = false;
 
                 try
                 {
                     token.ThrowIfCancellationRequested();
+                    sawInitialOriginTransportFailure = false;
 
                     using (var cts = CancellationTokenSource.CreateLinkedTokenSource(token))
                     {
@@ -605,7 +729,13 @@ namespace KeeFetch.IconProviders
                         using (var response = await SharedHttp.SendFollowingRedirectsAsync(
                             currentUrl, ConfigureSiteRequest,
                             next => allowPrivateResponse || !Util.IsPrivateHost(next.Host),
-                            "Direct Site", cts.Token).ConfigureAwait(false))
+                            "Direct Site",
+                            delegate
+                            {
+                                receivedHeadersThisAttempt = true;
+                                sawAnyResponseHeaders = true;
+                            },
+                            cts.Token).ConfigureAwait(false))
                         {
                             // Rejected hop or redirect limit: treated as a failed
                             // download with no data.
@@ -622,6 +752,8 @@ namespace KeeFetch.IconProviders
 
                             if (!response.IsSuccessStatusCode)
                             {
+                                await SharedHttp.DrainSmallBodyForKeepAliveAsync(response, cts.Token)
+                                    .ConfigureAwait(false);
                                 shouldRetry = attempt == 0 && IsRetryableStatus(response.StatusCode);
                                 if (!shouldRetry)
                                 {
@@ -732,6 +864,11 @@ namespace KeeFetch.IconProviders
                 catch (HttpRequestException ex)
                 {
                     Logger.Debug("DownloadDataAsync", ex);
+                    if (!receivedHeadersThisAttempt && !sawAnyResponseHeaders &&
+                        IsUnreachableOriginException(ex))
+                    {
+                        sawInitialOriginTransportFailure = true;
+                    }
                     shouldRetry = attempt == 0;
                 }
                 catch (IOException ex)
@@ -758,7 +895,32 @@ namespace KeeFetch.IconProviders
                 break;
             }
 
-            return new DownloadResult { Data = null, ResponseUri = responseUri, ContentType = null, StatusCode = null };
+            return new DownloadResult
+            {
+                Data = null,
+                ResponseUri = responseUri,
+                ContentType = null,
+                StatusCode = null,
+                InitialOriginUnreachable = sawInitialOriginTransportFailure && !sawAnyResponseHeaders
+            };
+        }
+
+        private static bool IsUnreachableOriginException(HttpRequestException ex)
+        {
+            Exception current = ex;
+            while (current != null)
+            {
+                WebException webEx = current as WebException;
+                if (webEx != null)
+                {
+                    return webEx.Status == WebExceptionStatus.NameResolutionFailure ||
+                           webEx.Status == WebExceptionStatus.ConnectFailure ||
+                           webEx.Status == WebExceptionStatus.TrustFailure ||
+                           webEx.Status == WebExceptionStatus.SecureChannelFailure;
+                }
+                current = current.InnerException;
+            }
+            return false;
         }
 
         private static bool IsRetryableStatus(HttpStatusCode statusCode)
@@ -792,8 +954,7 @@ namespace KeeFetch.IconProviders
             Encoding encoding = Encoding.UTF8;
             string text = encoding.GetString(data);
             string headSample = text.Substring(0, Math.Min(text.Length, 4096));
-            var charsetMatch = Regex.Match(headSample,
-                @"charset\s*=\s*[""']?([^""'\s;>]+)", RegexOptions.IgnoreCase);
+            var charsetMatch = CharsetRegex.Match(headSample);
             if (charsetMatch.Success)
             {
                 try
@@ -841,6 +1002,7 @@ namespace KeeFetch.IconProviders
             public Uri ResponseUri { get; set; }
             public string ContentType { get; set; }
             public HttpStatusCode? StatusCode { get; set; }
+            public bool InitialOriginUnreachable { get; set; }
         }
 
         private sealed class CandidateDownloadOutcome

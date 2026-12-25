@@ -72,6 +72,65 @@ namespace KeeFetch
             get { return client; }
         }
 
+        private const long MaxKeepAliveDrainBytes = 4096;
+        private const int KeepAliveDrainTimeoutMs = 250;
+
+        /// <summary>
+        /// Drains a small known-length response body before disposal so
+        /// .NET Framework's HttpWebRequest pool can keep the TCP/TLS connection
+        /// alive instead of aborting and re-handshaking after a 404/302.
+        /// Never drains unbounded or large responses.
+        /// </summary>
+        internal static async Task DrainSmallBodyForKeepAliveAsync(
+            HttpResponseMessage response, CancellationToken token)
+        {
+            if (response == null || response.Content == null || token.IsCancellationRequested)
+                return;
+
+            long? contentLength = response.Content.Headers.ContentLength;
+            if (!contentLength.HasValue || contentLength.Value <= 0 ||
+                contentLength.Value > MaxKeepAliveDrainBytes)
+            {
+                return;
+            }
+
+            try
+            {
+                using (var drainCts = CancellationTokenSource.CreateLinkedTokenSource(token))
+                {
+                    drainCts.CancelAfter(KeepAliveDrainTimeoutMs);
+                    // .NET Framework response streams ignore the cancellation token on
+                    // ReadAsync; disposing the response when drainCts fires is the only
+                    // reliable way to abort a stalled 404/302 body read on real sockets.
+                    using (drainCts.Token.Register(delegate
+                    {
+                        try { response.Dispose(); }
+                        catch (Exception) { }
+                    }))
+                    using (var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
+                    {
+                        if (stream == null)
+                            return;
+
+                        byte[] buffer = new byte[1024];
+                        long remaining = MaxKeepAliveDrainBytes;
+                        while (remaining > 0 && !drainCts.IsCancellationRequested)
+                        {
+                            int read = await stream.ReadAsync(buffer, 0,
+                                (int)Math.Min(buffer.Length, remaining), drainCts.Token).ConfigureAwait(false);
+                            if (read <= 0)
+                                break;
+                            remaining -= read;
+                        }
+                    }
+                }
+            }
+            catch (Exception)
+            {
+                // Best-effort keep-alive optimization only; disposal still runs cleanly.
+            }
+        }
+
         /// <summary>
         /// Sends a GET request and follows 3xx redirects manually. Before each
         /// hop the <paramref name="allowHop"/> policy is evaluated against the
@@ -79,9 +138,17 @@ namespace KeeFetch
         /// Returns the final response (caller disposes) or null when a hop was
         /// rejected or the redirect limit was exceeded.
         /// </summary>
-        internal static async Task<HttpResponseMessage> SendFollowingRedirectsAsync(
+        internal static Task<HttpResponseMessage> SendFollowingRedirectsAsync(
             string url, Action<HttpRequestMessage> configureRequest,
             Func<Uri, bool> allowHop, string logName, CancellationToken token)
+        {
+            return SendFollowingRedirectsAsync(url, configureRequest, allowHop, logName, null, token);
+        }
+
+        internal static async Task<HttpResponseMessage> SendFollowingRedirectsAsync(
+            string url, Action<HttpRequestMessage> configureRequest,
+            Func<Uri, bool> allowHop, string logName, Action onResponseHeadersReceived,
+            CancellationToken token)
         {
             if (string.IsNullOrEmpty(url) || allowHop == null)
                 return null;
@@ -124,10 +191,14 @@ namespace KeeFetch
                 if (response == null)
                     return null;
 
+                if (onResponseHeadersReceived != null)
+                    onResponseHeadersReceived();
+
                 Uri next = GetRedirectTarget(response, current);
                 if (next == null)
                     return response;
 
+                await DrainSmallBodyForKeepAliveAsync(response, token).ConfigureAwait(false);
                 response.Dispose();
 
                 if (hop >= MaxManualRedirects)

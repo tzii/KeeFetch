@@ -3,6 +3,7 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Linq;
+using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -55,6 +56,17 @@ namespace KeeFetch
         private const int MaxConcurrency = 8;
         private const int UiPollDelayMs = 100;
         private const int UiApplyBatchSize = 12;
+
+        // Cached reflection metadata for optional KeePass 2.48+ PwCustomIcon properties.
+        private static readonly PropertyInfo CustomIconNameProperty =
+            typeof(PwCustomIcon).GetProperty("Name");
+        private static readonly PropertyInfo CustomIconModifiedProperty =
+            typeof(PwCustomIcon).GetProperty("LastModificationTime");
+
+        // Run-scoped O(1) lookup of existing database custom icon UUIDs.
+        private PwDatabase knownIconDb;
+        private HashSet<PwUuid> knownIconUuids;
+        private int knownIconListCount = -1;
 
         public FaviconDialog(IPluginHost host, Configuration config, PwEntry[] entries)
             : this(host, config, entries, config != null && config.SkipExistingIcons)
@@ -191,6 +203,9 @@ namespace KeeFetch
             changeSet = new RunChangeSet();
             diagnosticsLogByEntry = new string[totalCount];
             diagnosticsCsvByEntry = new string[totalCount];
+            knownIconDb = null;
+            knownIconUuids = null;
+            knownIconListCount = -1;
             lock (errorLogLock) { errorLog.Clear(); }
         }
 
@@ -203,17 +218,62 @@ namespace KeeFetch
 
             try
             {
+                // Partition entries once: complete local skips/invalid inputs
+                // immediately and group network entries by normalized target key
+                // so duplicate domains share one concurrency slot instead of
+                // blocking distinct domains behind head-of-line duplicates.
+                var targetGroups = new List<TargetBatchGroup>();
+                var groupLookup = new Dictionary<string, TargetBatchGroup>(StringComparer.OrdinalIgnoreCase);
+
+                for (int idx = 0; idx < entries.Length; idx++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    PwEntry entry = entries[idx];
+
+                    try
+                    {
+                        string resolvedUrl;
+                        if (!TryPrepareFetchUrl(idx, entry, db, out resolvedUrl))
+                            continue;
+
+                        string targetKey = BuildBatchTargetKey(resolvedUrl, idx);
+                        TargetBatchGroup group;
+                        if (!groupLookup.TryGetValue(targetKey, out group))
+                        {
+                            group = new TargetBatchGroup(resolvedUrl);
+                            groupLookup[targetKey] = group;
+                            targetGroups.Add(group);
+                        }
+                        group.Members.Add(new EntryWorkItem(idx, entry, resolvedUrl));
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        throw;
+                    }
+                    catch (Exception ex)
+                    {
+                        string fallbackUrl = ReadEntryValue(entry, PwDefs.UrlField, "?");
+                        AddError(idx, fallbackUrl, ex);
+                        TrySetOutcome(idx, CreateOutcome(
+                            entry,
+                            fallbackUrl,
+                            BatchEntryStatus.RecoverableError,
+                            null,
+                            false,
+                            ex.Message));
+                    }
+                }
+
                 using (var semaphore = new SemaphoreSlim(MaxConcurrency, MaxConcurrency))
                 {
                     var tasks = new List<Task>();
                     bool schedulingCancelled = false;
                     try
                     {
-                        for (int idx = 0; idx < entries.Length; idx++)
+                        for (int groupIdx = 0; groupIdx < targetGroups.Count; groupIdx++)
                         {
                             token.ThrowIfCancellationRequested();
-                            int entryIndex = idx;
-                            PwEntry entry = entries[entryIndex];
+                            TargetBatchGroup group = targetGroups[groupIdx];
 
                             while (!await semaphore.WaitAsync(500, token))
                             {
@@ -225,29 +285,37 @@ namespace KeeFetch
                                 try
                                 {
                                     token.ThrowIfCancellationRequested();
-                                    await ProcessEntryAsync(entryIndex, entry, db, token);
+                                    await ProcessTargetGroupAsync(group, token);
                                 }
                                 catch (OperationCanceledException)
                                 {
-                                    TrySetOutcome(entryIndex, CreateOutcome(
-                                        entry,
-                                        null,
-                                        BatchEntryStatus.Cancelled,
-                                        null,
-                                        false,
-                                        "Cancelled while processing."));
+                                    foreach (EntryWorkItem item in group.Members)
+                                    {
+                                        TrySetOutcome(item.EntryIndex, CreateOutcome(
+                                            item.Entry,
+                                            null,
+                                            BatchEntryStatus.Cancelled,
+                                            null,
+                                            false,
+                                            "Cancelled while processing."));
+                                    }
                                 }
                                 catch (Exception ex)
                                 {
-                                    string url = ReadEntryValue(entry, PwDefs.UrlField, "?");
-                                    AddError(entryIndex, url, ex);
-                                    TrySetOutcome(entryIndex, CreateOutcome(
-                                        entry,
-                                        url,
-                                        BatchEntryStatus.RecoverableError,
-                                        null,
-                                        false,
-                                        ex.Message));
+                                    foreach (EntryWorkItem item in group.Members)
+                                    {
+                                        string url = !string.IsNullOrEmpty(item.ResolvedUrl)
+                                            ? item.ResolvedUrl
+                                            : ReadEntryValue(item.Entry, PwDefs.UrlField, "?");
+                                        AddError(item.EntryIndex, url, ex);
+                                        TrySetOutcome(item.EntryIndex, CreateOutcome(
+                                            item.Entry,
+                                            url,
+                                            BatchEntryStatus.RecoverableError,
+                                            null,
+                                            false,
+                                            ex.Message));
+                                    }
                                 }
                                 finally
                                 {
@@ -284,9 +352,9 @@ namespace KeeFetch
             }
         }
 
-        private async Task ProcessEntryAsync(int entryIndex, PwEntry entry,
-            PwDatabase db, CancellationToken token)
+        private bool TryPrepareFetchUrl(int entryIndex, PwEntry entry, PwDatabase db, out string url)
         {
+            url = null;
             if (entry == null)
             {
                 TrySetOutcome(entryIndex, CreateOutcome(
@@ -296,7 +364,7 @@ namespace KeeFetch
                     null,
                     false,
                     "Entry is null."));
-                return;
+                return false;
             }
 
             if (skipExistingCustomIcons && !entry.CustomIconUuid.Equals(PwUuid.Zero))
@@ -308,10 +376,10 @@ namespace KeeFetch
                     null,
                     false,
                     "Entry already has a custom icon."));
-                return;
+                return false;
             }
 
-            string url = Util.ResolveEntryUrl(entry, db);
+            url = Util.ResolveEntryUrl(entry, db);
 
             if (string.IsNullOrWhiteSpace(url) && config.UseTitleField)
             {
@@ -328,7 +396,7 @@ namespace KeeFetch
                     null,
                     false,
                     "The entry has no web address."));
-                return;
+                return false;
             }
 
             if (Util.IsNonWebAddress(url))
@@ -342,38 +410,86 @@ namespace KeeFetch
                     null,
                     false,
                     "The entry's address is not a web page, so KeeFetch does not look it up."));
-                return;
+                return false;
             }
 
+            return true;
+        }
+
+        private string BuildBatchTargetKey(string url, int fallbackIndex)
+        {
+            if (AndroidAppMapper.IsAndroidUrl(url))
+            {
+                string packageName = AndroidAppMapper.GetPackageName(url);
+                if (!string.IsNullOrWhiteSpace(packageName))
+                    return "android:" + packageName.ToLowerInvariant();
+            }
+
+            Uri uri;
+            if (Util.TryParseHttpUri(url, config.PrefixUrls, out uri))
+                return "http:" + Util.GetNormalizedOriginKey(uri);
+
+            return "raw:" + fallbackIndex;
+        }
+
+        private async Task ProcessTargetGroupAsync(TargetBatchGroup group, CancellationToken token)
+        {
             var stopwatch = Stopwatch.StartNew();
-            FaviconResult result = await downloader.DownloadAsync(url, token).ConfigureAwait(false);
+            FaviconResult result = await downloader.DownloadAsync(group.RepresentativeUrl, token)
+                .ConfigureAwait(false);
             if (result.ElapsedMilliseconds <= 0)
                 result.ElapsedMilliseconds = stopwatch.ElapsedMilliseconds;
 
             if (result.Status != FaviconStatus.Success || result.IconData == null)
             {
                 bool recoverable = IsRecoverableFailure(result);
-                TrySetOutcome(entryIndex, CreateOutcome(
-                    entry,
-                    url,
-                    recoverable ? BatchEntryStatus.RecoverableError : BatchEntryStatus.NotFound,
-                    result,
-                    recoverable,
-                    string.IsNullOrWhiteSpace(result.DiagnosticsSummary)
-                        ? "No usable icon was found."
-                        : result.DiagnosticsSummary));
-                AddDiagnosticsEntry(entryIndex, url, result);
+                string primaryDiag = string.IsNullOrWhiteSpace(result.DiagnosticsSummary)
+                    ? "No usable icon was found."
+                    : result.DiagnosticsSummary;
+
+                for (int i = 0; i < group.Members.Count; i++)
+                {
+                    EntryWorkItem item = group.Members[i];
+                    FaviconResult itemResult = i == 0
+                        ? result
+                        : FaviconDownloader.BuildCoalescedResult(result, 0);
+                    string diag = i == 0
+                        ? primaryDiag
+                        : (string.IsNullOrWhiteSpace(itemResult.DiagnosticsSummary)
+                            ? primaryDiag
+                            : itemResult.DiagnosticsSummary);
+
+                    TrySetOutcome(item.EntryIndex, CreateOutcome(
+                        item.Entry,
+                        item.ResolvedUrl,
+                        recoverable ? BatchEntryStatus.RecoverableError : BatchEntryStatus.NotFound,
+                        itemResult,
+                        recoverable,
+                        diag));
+                    AddDiagnosticsEntry(item.EntryIndex, item.ResolvedUrl, itemResult);
+                }
                 return;
             }
 
             byte[] iconHash = Util.HashData(result.IconData);
-            Interlocked.Increment(ref pendingIconUpdateCount);
-            pendingIconUpdates.Enqueue(new PendingIconUpdate(entryIndex, entry, iconHash,
-                result.IconData, result.Host, result.SelectedTier,
-                result.WasSyntheticFallback, url, GetProviderId(result.Provider),
-                result.ElapsedMilliseconds, result.DiagnosticsSummary));
+            string providerId = GetProviderId(result.Provider);
 
-            AddDiagnosticsEntry(entryIndex, url, result);
+            for (int i = 0; i < group.Members.Count; i++)
+            {
+                EntryWorkItem item = group.Members[i];
+                FaviconResult itemResult = i == 0
+                    ? result
+                    : FaviconDownloader.BuildCoalescedResult(result, 0);
+
+                Interlocked.Increment(ref pendingIconUpdateCount);
+                pendingIconUpdates.Enqueue(new PendingIconUpdate(
+                    item.EntryIndex, item.Entry, iconHash,
+                    result.IconData, result.Host, result.SelectedTier,
+                    result.WasSyntheticFallback, item.ResolvedUrl, providerId,
+                    itemResult.ElapsedMilliseconds, itemResult.DiagnosticsSummary));
+
+                AddDiagnosticsEntry(item.EntryIndex, item.ResolvedUrl, itemResult);
+            }
         }
 
         private void FlushPendingUpdates(int maxBatchSize)
@@ -454,7 +570,8 @@ namespace KeeFetch
         private void ApplyIconUpdate(PwDatabase db, PendingIconUpdate pending)
         {
             PwUuid iconUuid = new PwUuid(pending.IconHash);
-            bool iconExists = db.CustomIcons.Any(ci => ci.Uuid.Equals(iconUuid));
+            EnsureKnownIconsSynced(db);
+            bool iconExists = knownIconUuids.Contains(iconUuid);
             if (!iconExists)
             {
                 PwCustomIcon newIcon = new PwCustomIcon(iconUuid, pending.IconData);
@@ -465,13 +582,11 @@ namespace KeeFetch
                 else if (!string.IsNullOrEmpty(pending.IconHost))
                     iconName = pending.IconHost;
 
-                if (!string.IsNullOrEmpty(iconName))
+                if (!string.IsNullOrEmpty(iconName) && CustomIconNameProperty != null)
                 {
                     try
                     {
-                        var nameProperty = newIcon.GetType().GetProperty("Name");
-                        if (nameProperty != null)
-                            nameProperty.SetValue(newIcon, iconName);
+                        CustomIconNameProperty.SetValue(newIcon, iconName);
                     }
                     catch (Exception ex)
                     {
@@ -482,18 +597,21 @@ namespace KeeFetch
                 // KeePass 2.48+ synchronizes icons by modification time. Without
                 // one, an older deletion record for the same image (icon ids are
                 // content hashes) would remove the new icon at the next sync.
-                try
+                if (CustomIconModifiedProperty != null && CustomIconModifiedProperty.CanWrite)
                 {
-                    var modifiedProperty = newIcon.GetType().GetProperty("LastModificationTime");
-                    if (modifiedProperty != null && modifiedProperty.CanWrite)
-                        modifiedProperty.SetValue(newIcon, (DateTime?)DateTime.UtcNow);
-                }
-                catch (Exception ex)
-                {
-                    Logger.Debug("ApplyIconUpdate", ex);
+                    try
+                    {
+                        CustomIconModifiedProperty.SetValue(newIcon, (DateTime?)DateTime.UtcNow);
+                    }
+                    catch (Exception ex)
+                    {
+                        Logger.Debug("ApplyIconUpdate", ex);
+                    }
                 }
 
                 db.CustomIcons.Add(newIcon);
+                knownIconUuids.Add(iconUuid);
+                knownIconListCount = db.CustomIcons.Count;
                 changeSet.Database = db;
                 changeSet.RecordAddedIcon(iconUuid);
                 dbModified = true;
@@ -830,6 +948,52 @@ namespace KeeFetch
             {
                 Logger.Debug("AddDiagnosticsEntry", ex);
             }
+        }
+
+        private void EnsureKnownIconsSynced(PwDatabase db)
+        {
+            int count = db.CustomIcons.Count;
+            if (knownIconDb == db && knownIconUuids != null &&
+                knownIconListCount == count &&
+                (count == 0 || knownIconUuids.Contains(db.CustomIcons[count - 1].Uuid)))
+            {
+                return;
+            }
+
+            knownIconDb = db;
+            knownIconUuids = new HashSet<PwUuid>();
+            foreach (PwCustomIcon icon in db.CustomIcons)
+            {
+                if (icon != null && icon.Uuid != null)
+                    knownIconUuids.Add(icon.Uuid);
+            }
+            knownIconListCount = count;
+        }
+
+        private sealed class EntryWorkItem
+        {
+            public EntryWorkItem(int entryIndex, PwEntry entry, string resolvedUrl)
+            {
+                EntryIndex = entryIndex;
+                Entry = entry;
+                ResolvedUrl = resolvedUrl;
+            }
+
+            public int EntryIndex { get; private set; }
+            public PwEntry Entry { get; private set; }
+            public string ResolvedUrl { get; private set; }
+        }
+
+        private sealed class TargetBatchGroup
+        {
+            public TargetBatchGroup(string representativeUrl)
+            {
+                RepresentativeUrl = representativeUrl;
+                Members = new List<EntryWorkItem>();
+            }
+
+            public string RepresentativeUrl { get; private set; }
+            public List<EntryWorkItem> Members { get; private set; }
         }
 
         private sealed class PendingIconUpdate

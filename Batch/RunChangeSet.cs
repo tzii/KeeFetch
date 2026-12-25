@@ -108,10 +108,27 @@ namespace KeeFetch.Batch
             }
 
             var unused = new List<PwUuid>();
-            foreach (PwUuid iconUuid in addedIconUuids)
+            if (addedIconUuids.Count > 0)
             {
-                if (db.GetCustomIconIndex(iconUuid) >= 0 && !IsCustomIconInUse(db, iconUuid))
-                    unused.Add(iconUuid);
+                // Single O(N) pass over existing icons and the entry/history tree
+                // instead of traversing the entire database once per added icon.
+                var existingIcons = new HashSet<PwUuid>();
+                foreach (PwCustomIcon customIcon in db.CustomIcons)
+                {
+                    if (customIcon != null && customIcon.Uuid != null)
+                        existingIcons.Add(customIcon.Uuid);
+                }
+
+                var inUseIcons = CollectInUseCustomIconUuids(db);
+                var seenAdded = new HashSet<PwUuid>();
+                foreach (PwUuid iconUuid in addedIconUuids)
+                {
+                    if (iconUuid != null && seenAdded.Add(iconUuid) &&
+                        existingIcons.Contains(iconUuid) && !inUseIcons.Contains(iconUuid))
+                    {
+                        unused.Add(iconUuid);
+                    }
+                }
             }
 
             if (unused.Count > 0)
@@ -138,11 +155,45 @@ namespace KeeFetch.Batch
         private static void RemoveDeletionRecords(PwDatabase db, List<PwUuid> iconUuids,
             uint firstNewRecord)
         {
+            var removedSet = new HashSet<PwUuid>(iconUuids);
             for (uint i = db.DeletedObjects.UCount; i > firstNewRecord; i--)
             {
-                if (iconUuids.Contains(db.DeletedObjects.GetAt(i - 1).Uuid))
+                if (removedSet.Contains(db.DeletedObjects.GetAt(i - 1).Uuid))
                     db.DeletedObjects.RemoveAt(i - 1);
             }
+        }
+
+        private static HashSet<PwUuid> CollectInUseCustomIconUuids(PwDatabase db)
+        {
+            var inUse = new HashSet<PwUuid>();
+            if (db == null || db.RootGroup == null)
+                return inUse;
+
+            if (!db.RootGroup.CustomIconUuid.Equals(PwUuid.Zero))
+                inUse.Add(db.RootGroup.CustomIconUuid);
+
+            GroupHandler groupHandler = delegate(PwGroup group)
+            {
+                if (!group.CustomIconUuid.Equals(PwUuid.Zero))
+                    inUse.Add(group.CustomIconUuid);
+                return true;
+            };
+            EntryHandler entryHandler = delegate(PwEntry entry)
+            {
+                if (!entry.CustomIconUuid.Equals(PwUuid.Zero))
+                    inUse.Add(entry.CustomIconUuid);
+
+                foreach (PwEntry historyEntry in entry.History)
+                {
+                    if (!historyEntry.CustomIconUuid.Equals(PwUuid.Zero))
+                        inUse.Add(historyEntry.CustomIconUuid);
+                }
+
+                return true;
+            };
+
+            db.RootGroup.TraverseTree(TraversalMethod.PreOrder, groupHandler, entryHandler);
+            return inUse;
         }
 
         internal static bool IsCustomIconInUse(PwDatabase db, PwUuid iconUuid)

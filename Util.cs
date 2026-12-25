@@ -497,6 +497,87 @@ namespace KeeFetch
         }
 
         /// <summary>
+        /// Decodes an image once (after verifying safe header dimensions),
+        /// inspects its dimensions/format/blankness, and normalizes it to PNG.
+        /// Eliminates repeated GDI+ decodes across candidate validation steps.
+        /// </summary>
+        internal static bool InspectAndNormalizeImage(byte[] data, out byte[] normalizedPng,
+            out int width, out int height, out string format, out bool isBlank)
+        {
+            normalizedPng = null;
+            width = 0;
+            height = 0;
+            format = "unknown";
+            isBlank = false;
+
+            if (data == null || data.Length < 8 || !HasSafeDimensions(data))
+                return false;
+
+            Image image = null;
+            Bitmap ownedBitmap = null;
+            MemoryStream fallbackStream = null;
+            try
+            {
+                try
+                {
+                    image = GfxUtil.LoadImage(data);
+                }
+                catch (Exception ex)
+                {
+                    Logger.Debug("InspectAndNormalizeImage", ex);
+                    // Keep the backing stream alive until image is disposed; GDI+
+                    // requires streams backing Image.FromStream to remain open.
+                    fallbackStream = new MemoryStream(data);
+                    image = Image.FromStream(fallbackStream);
+                }
+
+                if (image == null || !IsSafeImageSize(image.Width, image.Height))
+                    return false;
+
+                width = image.Width;
+                height = image.Height;
+                format = GetFormatName(image.RawFormat);
+
+                Bitmap bitmap = image as Bitmap;
+                if (bitmap == null)
+                {
+                    ownedBitmap = new Bitmap(image);
+                    bitmap = ownedBitmap;
+                }
+
+                isBlank = IsProbablyBlankBitmap(bitmap);
+
+                try
+                {
+                    using (var ms = new MemoryStream())
+                    {
+                        image.Save(ms, ImageFormat.Png);
+                        normalizedPng = ms.ToArray();
+                    }
+                }
+                catch (Exception ex)
+                {
+                    Logger.Debug("InspectAndNormalizeImage", ex);
+                    normalizedPng = data;
+                }
+
+                return normalizedPng != null && normalizedPng.Length > 0;
+            }
+            catch (Exception ex)
+            {
+                Logger.Debug("InspectAndNormalizeImage", ex);
+                normalizedPng = null;
+                return false;
+            }
+            finally
+            {
+                if (ownedBitmap != null) ownedBitmap.Dispose();
+                if (image != null) image.Dispose();
+                if (fallbackStream != null) fallbackStream.Dispose();
+            }
+        }
+
+        /// <summary>
         /// Lightweight blank/placeholder suspicion heuristic based on transparency and color diversity.
         /// </summary>
         public static bool IsProbablyBlankImage(byte[] data)
@@ -513,36 +594,7 @@ namespace KeeFetch
                     bitmap = new Bitmap(image);
                 }
 
-                if (bitmap.Width <= 2 || bitmap.Height <= 2)
-                    return true;
-
-                int stepX = Math.Max(1, bitmap.Width / 16);
-                int stepY = Math.Max(1, bitmap.Height / 16);
-                int sampled = 0;
-                int visible = 0;
-                var colors = new HashSet<int>();
-
-                for (int y = 0; y < bitmap.Height; y += stepY)
-                {
-                    for (int x = 0; x < bitmap.Width; x += stepX)
-                    {
-                        var c = bitmap.GetPixel(x, y);
-                        sampled++;
-                        if (c.A > 10) visible++;
-                        colors.Add(c.ToArgb());
-
-                        if (colors.Count > 8)
-                            return false;
-                    }
-                }
-
-                if (sampled == 0)
-                    return true;
-
-                if (visible == 0)
-                    return true;
-
-                return colors.Count <= 2;
+                return IsProbablyBlankBitmap(bitmap);
             }
             catch (Exception ex)
             {
@@ -553,6 +605,40 @@ namespace KeeFetch
             {
                 if (bitmap != null) bitmap.Dispose();
             }
+        }
+
+        private static bool IsProbablyBlankBitmap(Bitmap bitmap)
+        {
+            if (bitmap == null || bitmap.Width <= 2 || bitmap.Height <= 2)
+                return true;
+
+            int stepX = Math.Max(1, bitmap.Width / 16);
+            int stepY = Math.Max(1, bitmap.Height / 16);
+            int sampled = 0;
+            int visible = 0;
+            var colors = new HashSet<int>();
+
+            for (int y = 0; y < bitmap.Height; y += stepY)
+            {
+                for (int x = 0; x < bitmap.Width; x += stepX)
+                {
+                    var c = bitmap.GetPixel(x, y);
+                    sampled++;
+                    if (c.A > 10) visible++;
+                    colors.Add(c.ToArgb());
+
+                    if (colors.Count > 8)
+                        return false;
+                }
+            }
+
+            if (sampled == 0)
+                return true;
+
+            if (visible == 0)
+                return true;
+
+            return colors.Count <= 2;
         }
 
         private static string GetFormatName(ImageFormat format)

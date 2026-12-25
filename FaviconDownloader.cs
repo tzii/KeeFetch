@@ -55,9 +55,20 @@ namespace KeeFetch
         private readonly Configuration config;
         private readonly IconSelector selector = new IconSelector();
         private readonly FetchExecutionPolicy policy;
+        private readonly string policyFingerprint;
         private readonly ConcurrentDictionary<string, ProviderHealthState> providerHealth =
             new ConcurrentDictionary<string, ProviderHealthState>(StringComparer.OrdinalIgnoreCase);
 
+        // Instance-scoped third-party provider candidate cache and in-flight
+        // coalescer: deduplicates resolver queries across http/https or
+        // androidapp->domain lookups within a single run without leaking state
+        // across policies, profiles (e.g. Privacy), or separate instances.
+        private readonly ConcurrentDictionary<string, List<IconCandidate>> providerCandidateCache =
+            new ConcurrentDictionary<string, List<IconCandidate>>(StringComparer.OrdinalIgnoreCase);
+        private readonly ConcurrentDictionary<string, Lazy<Task<ProviderLookupOutcome>>> inFlightProviderLookups =
+            new ConcurrentDictionary<string, Lazy<Task<ProviderLookupOutcome>>>(StringComparer.OrdinalIgnoreCase);
+
+        internal static readonly TimeSpan NegativeCacheTtl = TimeSpan.FromMinutes(2);
         private const int MinProviderSliceMs = 1000;
 
         /// <summary>Configured cap for a single Google Play store lookup.</summary>
@@ -67,6 +78,7 @@ namespace KeeFetch
         {
             this.config = config;
             this.policy = FetchExecutionPolicy.Resolve(config);
+            this.policyFingerprint = this.policy.Fingerprint();
         }
 
         /// <summary>
@@ -135,6 +147,14 @@ namespace KeeFetch
         internal static void CacheIcon(string cacheKey, byte[] iconData, string provider,
             IconTier selectedTier, bool wasSyntheticFallback, string diagnosticsSummary)
         {
+            CacheIcon(cacheKey, iconData, provider, selectedTier, wasSyntheticFallback,
+                diagnosticsSummary, null);
+        }
+
+        internal static void CacheIcon(string cacheKey, byte[] iconData, string provider,
+            IconTier selectedTier, bool wasSyntheticFallback, string diagnosticsSummary,
+            string policyFingerprint)
+        {
             if (string.IsNullOrWhiteSpace(cacheKey) || iconData == null)
                 return;
 
@@ -144,8 +164,36 @@ namespace KeeFetch
                 Provider = string.IsNullOrWhiteSpace(provider) ? "Cache" : provider,
                 SelectedTier = selectedTier,
                 WasSyntheticFallback = wasSyntheticFallback,
-                DiagnosticsSummary = string.IsNullOrWhiteSpace(diagnosticsSummary) ? "cache-hit" : diagnosticsSummary
+                DiagnosticsSummary = string.IsNullOrWhiteSpace(diagnosticsSummary) ? "cache-hit" : diagnosticsSummary,
+                PolicyFingerprint = policyFingerprint
             };
+        }
+
+        private CachedIconEntry GetCachedEntryForPolicy(string cacheKey)
+        {
+            var entry = GetCachedEntry(cacheKey);
+            if (entry == null)
+                return null;
+            if (entry.PolicyFingerprint != null &&
+                !string.Equals(entry.PolicyFingerprint, policyFingerprint, StringComparison.Ordinal))
+            {
+                return null;
+            }
+            return entry;
+        }
+
+        private static bool TryGetFreshNegativeEntry(string key, out CachedNegativeEntry entry)
+        {
+            if (NegativeDownloadCache.TryGetValue(key, out entry))
+            {
+                if (entry != null && entry.ExpiresAtUtc > DateTime.UtcNow)
+                    return true;
+
+                CachedNegativeEntry expired;
+                NegativeDownloadCache.TryRemove(key, out expired);
+            }
+            entry = null;
+            return false;
         }
 
         public static void ClearCache()
@@ -165,8 +213,8 @@ namespace KeeFetch
 
             if (AndroidAppMapper.IsAndroidUrl(url))
             {
-                var androidResult = await DownloadAndroidIconAsync(url, maxSize, timeoutMs, token)
-                    .ConfigureAwait(false);
+                var androidResult = await DownloadAndroidWithCoalescingAsync(url, maxSize, timeoutMs,
+                    stopwatch, token).ConfigureAwait(false);
                 androidResult.ElapsedMilliseconds = stopwatch.ElapsedMilliseconds;
                 return androidResult;
             }
@@ -185,7 +233,7 @@ namespace KeeFetch
             string cacheKey = Util.GetNormalizedOriginKey(normalizedUri);
             bool isPrivate = Util.IsPrivateHost(host);
 
-            var cached = GetCachedEntry(cacheKey);
+            var cached = GetCachedEntryForPolicy(cacheKey);
             if (cached != null)
             {
                 var cachedResult = BuildCachedResult(cached, host, cacheKey);
@@ -195,7 +243,7 @@ namespace KeeFetch
 
             string inFlightKey = BuildInFlightKey(cacheKey, maxSize);
             CachedNegativeEntry negativeEntry;
-            if (NegativeDownloadCache.TryGetValue(inFlightKey, out negativeEntry))
+            if (TryGetFreshNegativeEntry(inFlightKey, out negativeEntry))
             {
                 var negativeResult = BuildNegativeCachedResult(negativeEntry, host, cacheKey);
                 negativeResult.ElapsedMilliseconds = stopwatch.ElapsedMilliseconds;
@@ -228,9 +276,9 @@ namespace KeeFetch
             }
 
             result.ElapsedMilliseconds = stopwatch.ElapsedMilliseconds;
-            // Transient failures (timeouts) must not poison later entries in the
-            // same batch; only definitive misses are negative-cached.
-            if (isOwner && result.Status == FaviconStatus.NotFound && !HasTimeoutMetric(result))
+            // Transient failures (timeouts and provider errors) must not poison
+            // later entries in the same batch; only definitive misses are negative-cached.
+            if (isOwner && result.Status == FaviconStatus.NotFound && !HasTransientFailureMetric(result))
                 CacheNegativeResult(inFlightKey, result);
 
             return isOwner
@@ -250,13 +298,13 @@ namespace KeeFetch
             }
         }
 
-        private static bool HasTimeoutMetric(FaviconResult result)
+        private static bool HasTransientFailureMetric(FaviconResult result)
         {
             if (result == null || result.ProviderMetrics == null)
                 return false;
             foreach (ProviderAttemptMetric metric in result.ProviderMetrics)
             {
-                if (metric != null && metric.Outcome == "timeout")
+                if (metric != null && (metric.Outcome == "timeout" || metric.Outcome == "error"))
                     return true;
             }
             return false;
@@ -288,6 +336,68 @@ namespace KeeFetch
                     : result.DiagnosticsSummary + "; cumulative-budget-exhausted";
             }
             return result;
+        }
+
+        private async Task<FaviconResult> DownloadAndroidWithCoalescingAsync(string url, int maxSize,
+            int timeoutMs, Stopwatch stopwatch, CancellationToken token)
+        {
+            string packageName = AndroidAppMapper.GetPackageName(url);
+            if (string.IsNullOrWhiteSpace(packageName))
+                return await DownloadAndroidIconAsync(url, maxSize, timeoutMs, token).ConfigureAwait(false);
+
+            string androidCacheKey = "androidapp://" + packageName.ToLowerInvariant();
+            var cached = GetCachedEntryForPolicy(androidCacheKey);
+            if (cached != null)
+            {
+                var cachedResult = BuildCachedResult(cached, packageName, androidCacheKey);
+                cachedResult.ElapsedMilliseconds = stopwatch.ElapsedMilliseconds;
+                return cachedResult;
+            }
+
+            string inFlightKey = BuildInFlightKey(androidCacheKey, maxSize);
+            CachedNegativeEntry negativeEntry;
+            if (TryGetFreshNegativeEntry(inFlightKey, out negativeEntry))
+            {
+                var negativeResult = BuildNegativeCachedResult(negativeEntry, packageName, androidCacheKey);
+                negativeResult.ElapsedMilliseconds = stopwatch.ElapsedMilliseconds;
+                return negativeResult;
+            }
+
+            var lazyDownload = new Lazy<Task<FaviconResult>>(
+                () => DownloadAndroidIconAsync(url, maxSize, timeoutMs, token),
+                LazyThreadSafetyMode.ExecutionAndPublication);
+            var activeDownload = InFlightDownloads.GetOrAdd(inFlightKey, lazyDownload);
+            bool isOwner = ReferenceEquals(activeDownload, lazyDownload);
+
+            FaviconResult result;
+            try
+            {
+                result = isOwner
+                    ? await activeDownload.Value.ConfigureAwait(false)
+                    : await AwaitWithCancellationAsync(activeDownload.Value, token).ConfigureAwait(false);
+            }
+            finally
+            {
+                if (isOwner)
+                {
+                    Lazy<Task<FaviconResult>> ignored;
+                    InFlightDownloads.TryRemove(inFlightKey, out ignored);
+                }
+            }
+
+            if (isOwner && result.Status == FaviconStatus.Success && result.IconData != null)
+            {
+                CacheIcon(androidCacheKey, result.IconData, result.Provider, result.SelectedTier,
+                    result.WasSyntheticFallback, result.DiagnosticsSummary, policyFingerprint);
+            }
+            else if (isOwner && result.Status == FaviconStatus.NotFound && !HasTransientFailureMetric(result))
+            {
+                CacheNegativeResult(inFlightKey, result);
+            }
+
+            return isOwner
+                ? result
+                : BuildCoalescedResult(result, stopwatch.ElapsedMilliseconds);
         }
 
         private async Task<FaviconResult> DownloadAndroidIconAsync(string url, int maxSize, int timeoutMs,
@@ -322,7 +432,7 @@ namespace KeeFetch
                 if (Util.TryParseHttpUri("https://" + resolvedDomain, true, out domainUri))
                 {
                     cacheKey = Util.GetNormalizedOriginKey(domainUri);
-                    var cached = GetCachedEntry(cacheKey);
+                    var cached = GetCachedEntryForPolicy(cacheKey);
                     if (cached != null)
                     {
                         var cachedResult = BuildCachedResult(cached, resolvedDomain, cacheKey);
@@ -436,10 +546,71 @@ namespace KeeFetch
 
                 var providerRequest = CloneRequest(request, deadlineMs);
 
-                IReadOnlyList<IconCandidate> candidates;
+                // Third-party resolvers depend strictly on (provider, host, maxSize),
+                // not on scheme/port. Deduplicate within this downloader instance so
+                // http:// + https:// or androidapp->domain lookups share one call.
+                bool useProviderCache = !IsPrimaryProvider(provider) &&
+                                        !string.IsNullOrWhiteSpace(providerRequest.TargetHost);
+                string providerCacheKey = useProviderCache
+                    ? BuildProviderCacheKey(provider.Name, providerRequest.TargetHost, providerRequest.MaxIconSize)
+                    : null;
+
+                List<IconCandidate> cachedCandidates;
+                if (useProviderCache && providerCandidateCache.TryGetValue(providerCacheKey, out cachedCandidates))
+                {
+                    int cachedCount = cachedCandidates != null ? cachedCandidates.Count : 0;
+                    result.ProviderMetrics.Add(new ProviderAttemptMetric(provider.Name, 0,
+                        cachedCount, cachedCount > 0 ? "candidate" : "empty"));
+                    if (cachedCount > 0)
+                    {
+                        foreach (var cachedCandidate in cachedCandidates)
+                            result.Candidates.Add(CloneCandidate(cachedCandidate));
+                        if (CanStopEarly(provider, result.Candidates))
+                            break;
+                    }
+                    continue;
+                }
+
+                IReadOnlyList<IconCandidate> candidates = null;
                 var providerStopwatch = Stopwatch.StartNew();
                 string providerOutcome = "empty";
                 int candidateCount = 0;
+
+                if (useProviderCache)
+                {
+                    var lookupOutcome = await ExecuteSharedThirdPartyProviderAsync(
+                        provider, providerRequest, providerCacheKey, deadlineMs, token).ConfigureAwait(false);
+                    candidates = lookupOutcome.Candidates;
+                    candidateCount = candidates != null ? candidates.Count : 0;
+                    providerOutcome = lookupOutcome.Outcome;
+
+                    result.ProviderMetrics.Add(new ProviderAttemptMetric(provider.Name,
+                        providerStopwatch.ElapsedMilliseconds, candidateCount, providerOutcome));
+
+                    if (providerOutcome == "timeout" || providerOutcome == "error")
+                    {
+                        if (lookupOutcome.WasOwner)
+                            RecordProviderFailure(provider.Name);
+                        continue;
+                    }
+
+                    if (candidates != null && candidates.Count > 0)
+                    {
+                        foreach (var candidate in candidates)
+                        {
+                            if (candidate == null)
+                                continue;
+                            result.Candidates.Add(CloneCandidate(candidate));
+                        }
+                        if (lookupOutcome.WasOwner)
+                            RecordProviderSuccess(provider.Name);
+
+                        if (CanStopEarly(provider, result.Candidates))
+                            break;
+                    }
+                    continue;
+                }
+
                 try
                 {
                     // The linked deadline bounds the complete provider attempt,
@@ -530,6 +701,133 @@ namespace KeeFetch
         {
             return provider.Capabilities.DefaultTier == IconTier.SiteCanonical &&
                    provider.Name.Equals("Direct Site", StringComparison.OrdinalIgnoreCase);
+        }
+
+        private static string BuildProviderCacheKey(string providerName, string targetHost, int maxIconSize)
+        {
+            return string.Concat(providerName, "|", targetHost.ToLowerInvariant(), "|", maxIconSize.ToString());
+        }
+
+        private async Task<ProviderLookupOutcome> ExecuteSharedThirdPartyProviderAsync(
+            IIconProvider provider, IconRequest providerRequest, string cacheKey,
+            int deadlineMs, CancellationToken token)
+        {
+            var lazyLookup = new Lazy<Task<ProviderLookupOutcome>>(
+                () => RunThirdPartyProviderOnceAsync(provider, providerRequest, cacheKey, deadlineMs, token),
+                LazyThreadSafetyMode.ExecutionAndPublication);
+            var activeLookup = inFlightProviderLookups.GetOrAdd(cacheKey, lazyLookup);
+            bool isOwner = ReferenceEquals(activeLookup, lazyLookup);
+
+            ProviderLookupOutcome outcome;
+            try
+            {
+                outcome = isOwner
+                    ? await activeLookup.Value.ConfigureAwait(false)
+                    : await AwaitWithCancellationAsync(activeLookup.Value, token).ConfigureAwait(false);
+            }
+            finally
+            {
+                if (isOwner)
+                {
+                    Lazy<Task<ProviderLookupOutcome>> ignored;
+                    inFlightProviderLookups.TryRemove(cacheKey, out ignored);
+                }
+            }
+
+            if (isOwner)
+                return outcome;
+
+            return new ProviderLookupOutcome(outcome.Candidates, outcome.Outcome, false);
+        }
+
+        private async Task<ProviderLookupOutcome> RunThirdPartyProviderOnceAsync(
+            IIconProvider provider, IconRequest providerRequest, string cacheKey,
+            int deadlineMs, CancellationToken token)
+        {
+            IReadOnlyList<IconCandidate> candidates = null;
+            string providerOutcome = "empty";
+
+            try
+            {
+                using (var providerCts = CancellationTokenSource.CreateLinkedTokenSource(token))
+                {
+                    providerCts.CancelAfter(deadlineMs);
+                    try
+                    {
+                        candidates = await ExecuteProviderWithConcurrencyAsync(provider, providerRequest,
+                            providerCts.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        if (token.IsCancellationRequested)
+                            throw;
+                        candidates = null;
+                        providerOutcome = "timeout";
+                    }
+
+                    int candidateCount = candidates != null ? candidates.Count : 0;
+                    if (providerOutcome != "timeout")
+                    {
+                        bool noResults = candidates == null || candidates.Count == 0;
+                        if (noResults && providerCts.IsCancellationRequested)
+                            providerOutcome = token.IsCancellationRequested ? "cancelled" : "timeout";
+                        else
+                            providerOutcome = candidateCount > 0 ? "candidate" : "empty";
+                    }
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                Logger.Warn("CollectCandidatesAsync", ex);
+                candidates = null;
+                providerOutcome = "error";
+            }
+
+            var storedList = new List<IconCandidate>();
+            if (candidates != null)
+            {
+                foreach (var candidate in candidates)
+                {
+                    if (candidate != null)
+                        storedList.Add(candidate);
+                }
+            }
+
+            // Cache only definitive outcomes (hits or ordinary misses); transient
+            // timeouts and errors must never poison later entries.
+            if (providerOutcome == "candidate" || providerOutcome == "empty")
+                providerCandidateCache[cacheKey] = storedList;
+
+            return new ProviderLookupOutcome(storedList, providerOutcome, true);
+        }
+
+        private static IconCandidate CloneCandidate(IconCandidate source)
+        {
+            if (source == null)
+                return null;
+
+            return new IconCandidate
+            {
+                ProviderName = source.ProviderName,
+                TargetHost = source.TargetHost,
+                SourceUrl = source.SourceUrl,
+                Tier = source.Tier,
+                RawData = source.RawData,
+                NormalizedPngData = source.NormalizedPngData,
+                OriginalFormat = source.OriginalFormat,
+                Width = source.Width,
+                Height = source.Height,
+                IsSvg = source.IsSvg,
+                IsSynthetic = source.IsSynthetic,
+                IsPlaceholderSuspected = source.IsPlaceholderSuspected,
+                IsBlankSuspected = source.IsBlankSuspected,
+                ConfidenceScore = source.ConfidenceScore,
+                Notes = source.Notes
+            };
         }
 
         private async Task<IReadOnlyList<IconCandidate>> ExecuteProviderWithConcurrencyAsync(
@@ -700,9 +998,11 @@ namespace KeeFetch
                 return result;
             }
 
-            byte[] selectedBytes = selection.SelectedCandidate.NormalizedPngData ??
-                                   selection.SelectedCandidate.RawData;
-            if (selectedBytes == null || !Util.IsValidImage(selectedBytes))
+            bool alreadyNormalizedPng = selection.SelectedCandidate.NormalizedPngData != null;
+            byte[] selectedBytes = alreadyNormalizedPng
+                ? selection.SelectedCandidate.NormalizedPngData
+                : selection.SelectedCandidate.RawData;
+            if (selectedBytes == null || (!alreadyNormalizedPng && !Util.IsValidImage(selectedBytes)))
             {
                 result.Status = FaviconStatus.NotFound;
                 result.Provider = null;
@@ -712,7 +1012,7 @@ namespace KeeFetch
             }
 
             byte[] resized = Util.ResizeImage(selectedBytes, maxSize, maxSize);
-            if (resized == null || !Util.IsValidImage(resized))
+            if (resized == null || (!ReferenceEquals(resized, selectedBytes) && !Util.IsValidImage(resized)))
             {
                 result.Status = FaviconStatus.NotFound;
                 result.Provider = null;
@@ -730,7 +1030,7 @@ namespace KeeFetch
             if (!string.IsNullOrWhiteSpace(cacheKey))
             {
                 CacheIcon(cacheKey, resized, result.Provider, result.SelectedTier,
-                    result.WasSyntheticFallback, result.DiagnosticsSummary);
+                    result.WasSyntheticFallback, result.DiagnosticsSummary, policyFingerprint);
             }
 
             return result;
@@ -766,6 +1066,7 @@ namespace KeeFetch
             NegativeDownloadCache[negativeKey] = new CachedNegativeEntry
             {
                 DiagnosticsSummary = result.DiagnosticsSummary,
+                ExpiresAtUtc = DateTime.UtcNow.Add(NegativeCacheTtl),
                 AttemptedProviders = result.AttemptedProviders != null
                     ? result.AttemptedProviders.ToList()
                     : new List<string>(),
@@ -804,11 +1105,11 @@ namespace KeeFetch
             {
                 cacheKey ?? string.Empty,
                 maxSize.ToString(),
-                policy.Fingerprint()
+                policyFingerprint
             });
         }
 
-        private static FaviconResult BuildCoalescedResult(FaviconResult source, long elapsedMilliseconds)
+        internal static FaviconResult BuildCoalescedResult(FaviconResult source, long elapsedMilliseconds)
         {
             if (source == null)
             {
@@ -884,13 +1185,30 @@ namespace KeeFetch
             public IconTier SelectedTier { get; set; }
             public bool WasSyntheticFallback { get; set; }
             public string DiagnosticsSummary { get; set; }
+            public string PolicyFingerprint { get; set; }
         }
 
         private sealed class CachedNegativeEntry
         {
             public string DiagnosticsSummary { get; set; }
+            public DateTime ExpiresAtUtc { get; set; }
             public IReadOnlyList<string> AttemptedProviders { get; set; }
             public IReadOnlyList<IconCandidate> RejectedCandidates { get; set; }
+        }
+
+        private sealed class ProviderLookupOutcome
+        {
+            public ProviderLookupOutcome(IReadOnlyList<IconCandidate> candidates,
+                string outcome, bool wasOwner)
+            {
+                Candidates = candidates;
+                Outcome = outcome;
+                WasOwner = wasOwner;
+            }
+
+            public IReadOnlyList<IconCandidate> Candidates { get; private set; }
+            public string Outcome { get; private set; }
+            public bool WasOwner { get; private set; }
         }
     }
 

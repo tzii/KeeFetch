@@ -102,9 +102,23 @@ namespace KeeFetch.IconProviders
 
                             if (!response.IsSuccessStatusCode)
                             {
-                                shouldRetry = attempt == 0 && IsRetryableStatus(response.StatusCode);
+                                await SharedHttp.DrainSmallBodyForKeepAliveAsync(response, cts.Token)
+                                    .ConfigureAwait(false);
+                                bool retryableStatus = IsRetryableStatus(response.StatusCode);
+                                shouldRetry = attempt == 0 && retryableStatus;
                                 if (!shouldRetry)
+                                {
+                                    // A repeated 429/5xx is a transient provider outage,
+                                    // not a definitive miss; surface it as a transport error
+                                    // so it is never cached as an empty result for the run.
+                                    if (retryableStatus)
+                                    {
+                                        lastTransportException = new HttpRequestException(
+                                            Name + " returned transient HTTP " + (int)response.StatusCode);
+                                        break;
+                                    }
                                     return null;
+                                }
                                 retryDelayMs = RetryDelayMs(true);
                                 continue;
                             }
@@ -260,18 +274,17 @@ namespace KeeFetch.IconProviders
                 };
             }
 
-            if (!Util.IsValidImage(data))
-                return null;
-
-            var normalized = Util.NormalizeToPng(data);
-            byte[] normalizedPng = normalized ?? data;
-
+            byte[] normalizedPng;
             int width;
             int height;
             string format;
-            Util.TryGetImageInfo(normalizedPng, out width, out height, out format);
+            bool isBlank;
+            if (!Util.InspectAndNormalizeImage(data, out normalizedPng, out width, out height,
+                out format, out isBlank))
+            {
+                return null;
+            }
 
-            bool isBlank = Util.IsProbablyBlankImage(normalizedPng);
             double score = Capabilities.BaseConfidence + ComputeSizeScore(width, height);
             if (isBlank)
                 score -= 0.35;

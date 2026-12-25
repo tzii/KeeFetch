@@ -278,11 +278,7 @@ namespace KeeFetch.Tests
             config.UseTitleField = false;
             var dialog = new FaviconDialog(null, config, new[] { entry }, skipExisting);
             Invoke(dialog, "ResetRunState");
-            MethodInfo process = typeof(FaviconDialog).GetMethod("ProcessEntryAsync",
-                BindingFlags.Instance | BindingFlags.NonPublic);
-            Assert.IsNotNull(process);
-            ((Task)process.Invoke(dialog, new object[] { 0, entry, null, CancellationToken.None }))
-                .GetAwaiter().GetResult();
+            dialog.DoWork(null, CancellationToken.None).GetAwaiter().GetResult();
 
             progress = dialog.GetProgressSnapshot(true);
             BatchEntryOutcome[] outcomes = GetOutcomes(dialog);

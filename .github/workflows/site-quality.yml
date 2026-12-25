@@ -71,6 +71,13 @@ jobs:
       - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
+      - name: Cache Playwright browser and pip packages
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cache/pip
+            ~/.cache/ms-playwright
+          key: ${{ runner.os }}-playwright-1.62.0-${{ matrix.browser }}
       - name: Install pinned test-only tools
         run: |
           python -m pip install playwright==1.62.0

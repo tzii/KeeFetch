@@ -1,16 +1,20 @@
 $ErrorActionPreference = 'Stop'
 
 $workflow = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../.github/workflows/build.yml') -Raw
+$site = [regex]::Match($workflow, '(?ms)^  site-and-evidence:\r?\n(.*?)(?=^  build:)').Value
 $build = [regex]::Match($workflow, '(?ms)^  build:\r?\n(.*?)(?=^  release:)').Value
 $release = [regex]::Match($workflow, '(?ms)^  release:\r?\n.*').Value
-if (-not $build -or -not $release) { throw 'Expected separate build and release jobs.' }
-if ($build -match 'contents: write' -or $build -notmatch 'contents: read') {
-    throw 'Build must use read-only repository permissions.'
+if (-not $site -or -not $build -or -not $release) { throw 'Expected separate site-and-evidence, build, and release jobs.' }
+if ($site -match 'contents: write' -or $site -notmatch 'contents: read' -or
+    $build -match 'contents: write' -or $build -notmatch 'contents: read') {
+    throw 'Verification and build jobs must use read-only repository permissions.'
 }
-if ($build -notmatch 'persist-credentials: false') { throw 'Checkout must not persist credentials.' }
+if ($site -notmatch 'persist-credentials: false' -or $build -notmatch 'persist-credentials: false') {
+    throw 'Checkouts must not persist credentials.'
+}
 if ($release -notmatch "(?m)^    if: github.event_name == 'push' && startsWith\(github.ref, 'refs/tags/v'\)\r?$" -or
-    $release -notmatch '(?m)^    needs: build\r?$' -or $release -notmatch 'contents: read') {
-    throw 'Release verification must be tag-push-only, depend on build, and use read-only permission.'
+    $release -notmatch '(?m)^    needs: \[build, site-and-evidence\]\r?$' -or $release -notmatch 'contents: read') {
+    throw 'Release verification must be tag-push-only, depend on build and site-and-evidence, and use read-only permission.'
 }
 if ($release -match 'actions/checkout@') { throw 'Release must consume artifacts, not rebuild source.' }
 if ($workflow -match 'contents: write|action-gh-release|gh release (create|upload|edit)') {

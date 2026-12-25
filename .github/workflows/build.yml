@@ -20,8 +20,10 @@ env:
   DOTNET_SKIP_FIRST_TIME_EXPERIENCE: 1
 
 jobs:
-  build:
+  site-and-evidence:
+    name: Website smoke and evidence safeguards
     runs-on: windows-latest
+    timeout-minutes: 10
     permissions:
       contents: read
 
@@ -31,27 +33,11 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Setup .NET
-        uses: actions/setup-dotnet@v6
+      - name: Cache Python pip packages
+        uses: actions/cache@v6
         with:
-          dotnet-version: '8.0.x'
-
-      - name: Check version consistency
-        shell: pwsh
-        run: |
-          if ($env:GITHUB_REF -like 'refs/tags/v*') {
-            ./eng/check-version.ps1 -Tag $env:GITHUB_REF
-          } else {
-            ./eng/check-version.ps1
-          }
-
-      - name: Check PLGX manifest matches tracked sources
-        shell: pwsh
-        run: ./eng/check-plgx-manifest.ps1
-
-      - name: Test release workflow safeguards
-        shell: pwsh
-        run: ./eng/test-release-workflow.ps1
+          path: ~\AppData\Local\pip\Cache
+          key: ${{ runner.os }}-pip-pillow-12.3.0
 
       - name: Test machine review evidence safeguards
         # Same Pillow release as the recorded study; no product dependency.
@@ -83,19 +69,79 @@ jobs:
           if (!$edge) { throw 'The installed Microsoft Edge browser is required for website smoke checks.' }
           ./eng/smoke-site.ps1 -BrowserPath $edge
 
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET
+        uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Check version consistency
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF -like 'refs/tags/v*') {
+            ./eng/check-version.ps1 -Tag $env:GITHUB_REF
+          } else {
+            ./eng/check-version.ps1
+          }
+
+      - name: Check PLGX manifest matches tracked sources
+        shell: pwsh
+        run: ./eng/check-plgx-manifest.ps1
+
+      - name: Test release workflow safeguards
+        shell: pwsh
+        run: ./eng/test-release-workflow.ps1
+
+      - name: Cache KeePass 2.60.0
+        id: keepass-cache
+        uses: actions/cache@v6
+        with:
+          path: C:\Program Files\KeePass Password Safe 2
+          key: ${{ runner.os }}-keepass-2.60.0
+
       - name: Install KeePass
         shell: pwsh
         run: |
-          choco install keepass.install --version=2.60.0 --no-progress -y --allow-downgrade
           $keepassDir = "C:\Program Files\KeePass Password Safe 2"
           $kpExe = Join-Path $keepassDir "KeePass.exe"
+          if (!(Test-Path $kpExe)) {
+            choco install keepass.install --version=2.60.0 --no-progress -y --allow-downgrade
+          }
           if (!(Test-Path $kpExe)) {
             Write-Error "KeePass.exe not found at $kpExe"
             exit 1
           }
           $version = (Get-Item $kpExe).VersionInfo.FileVersion
-          Write-Output "KeePass version: $version"
+          if ($version -notlike '2.60.0*') {
+            Write-Error "Unexpected KeePass version: $version (expected 2.60.0.*)"
+            exit 1
+          }
+          $sig = Get-AuthenticodeSignature -FilePath $kpExe
+          if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notlike '*Dominik Reichl*') {
+            Write-Error "KeePass.exe Authenticode signature check failed: $($sig.Status) ($($sig.SignerCertificate.Subject))"
+            exit 1
+          }
+          Write-Output "KeePass version: $version (signature: $($sig.Status))"
           Write-Output "KEEPASS_DIR=$keepassDir" >> $env:GITHUB_ENV
+
+      - name: Cache NuGet packages
+        uses: actions/cache@v6
+        with:
+          path: ~/.nuget/packages
+          key: ${{ runner.os }}-nuget-${{ hashFiles('KeeFetch.csproj', 'KeeFetch.Tests/KeeFetch.Tests.csproj') }}
+          restore-keys: |
+            ${{ runner.os }}-nuget-
 
       - name: Restore NuGet packages
         run: |
@@ -301,7 +347,7 @@ jobs:
 
   release:
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, site-and-evidence]
     runs-on: windows-latest
     permissions:
       contents: read

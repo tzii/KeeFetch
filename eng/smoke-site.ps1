@@ -5,7 +5,9 @@ param(
     [int]$Port = 18123,
     [int[]]$Widths = @(375,768,1440),
     [ValidateSet('default','forced-colors','reduced-motion','text-200','no-site-scripts')]
-    [string]$AccessibilityMode = 'default'
+    [string]$AccessibilityMode = 'default',
+    [ValidateRange(1, 8)]
+    [int]$MaxParallel = 4
 )
 $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent $PSScriptRoot
@@ -20,12 +22,6 @@ $out = [IO.Path]::GetFullPath($OutputDir)
 New-Item -ItemType Directory -Path $out | Out-Null
 $copy = Join-Path $out 'site'
 Copy-Item -LiteralPath (Join-Path $repoRoot 'site') -Destination $copy -Recurse
-$sourceHashes = @{}
-Get-ChildItem -LiteralPath $copy -File -Recurse | Where-Object { $_.FullName -notlike "$copy\dist\*" -and $_.FullName -notlike "$copy\.git\*" } | ForEach-Object {
-    $relative = $_.FullName.Substring($copy.Length + 1).Replace('\','/')
-    $sourceHashes[$relative] = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
-}
-$sourceHashes | ConvertTo-Json -Depth 3 | Set-Content (Join-Path $out 'source-sha256.json')
 $sourceHashes = @{}
 Get-ChildItem -LiteralPath $copy -File -Recurse | Where-Object { $_.FullName -notlike "$copy\dist\*" -and $_.FullName -notlike "$copy\.git\*" } | ForEach-Object {
     $relative = $_.FullName.Substring($copy.Length + 1).Replace('\','/')
@@ -91,73 +87,167 @@ foreach ($page in $pages) {
     [IO.File]::WriteAllText($path, $html)
 }
 $python = (Get-Command python -ErrorAction Stop).Source
-$server = Start-Process -FilePath $python -ArgumentList @('-m','http.server',"$Port",'--bind','127.0.0.1','--directory',('"'+$copy+'"')) -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $out 'server.log') -RedirectStandardError (Join-Path $out 'server.err')
+$serverScript = @'
+import functools, http.server, sys
+port, directory = int(sys.argv[1]), sys.argv[2]
+class Server(http.server.ThreadingHTTPServer):
+    request_queue_size = 128
+    daemon_threads = True
+handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=directory)
+Server(('127.0.0.1', port), handler).serve_forever()
+'@
+$serverScriptPath = Join-Path $out 'smoke-server.py'
+[IO.File]::WriteAllText($serverScriptPath, $serverScript)
+$server = Start-Process -FilePath $python -ArgumentList @(('"'+$serverScriptPath+'"'),"$Port",('"'+$copy+'"')) -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $out 'server.log') -RedirectStandardError (Join-Path $out 'server.err')
 try {
     $ready = $false
     for ($attempt=0; $attempt -lt 30; $attempt++) {
         try { Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$Port/index.html" -TimeoutSec 2 | Out-Null; $ready=$true; break } catch { Start-Sleep -Milliseconds 100 }
     }
     if (!$ready) { throw 'Local smoke server did not start.' }
-    $results = @()
     $heights = @{375=812;768=1024;1440=1000}
+    $queue = New-Object System.Collections.Queue
+    $itemIndex = 0
     foreach ($width in $Widths) {
-        $size = @($width,$heights[$width])
-        $windowWidth = $size[0]
-        $windowHeight = $size[1]
+        $targetHeight = $heights[$width]
         foreach ($page in $pages) {
-            for ($renderAttempt = 1; $renderAttempt -le 3; $renderAttempt++) {
-            $name = [IO.Path]::GetFileNameWithoutExtension($page) + '-' + $size[0] + '-attempt-' + $renderAttempt
-            $png = Join-Path $out ($name+'.png')
-            $dom = Join-Path $out ($name+'.html')
-            $profile = Join-Path $out ($name+'-browser-profile')
-            $arguments = @('--headless=new','--disable-gpu','--force-device-scale-factor=1','--no-first-run','--no-default-browser-check','--disable-background-networking',('--user-data-dir="'+$profile+'"'),('--window-size='+$windowWidth+','+$windowHeight),'--hide-scrollbars','--virtual-time-budget=3000','--dump-dom',('--screenshot="'+$png+'"'),("http://127.0.0.1:$Port/$($page)?smoke-width=$($size[0])&smoke-height=$($size[1])"))
-            # A virtual screen plus fullscreen avoids desktop window chrome and
-            # minimum-window-width clipping in Chromium's unified headless mode.
-            $arguments = @('--start-fullscreen',('--screen-info={'+$windowWidth+'x'+$windowHeight+'}')) + $arguments
-            if ($AccessibilityMode -eq 'forced-colors') { $arguments = @('--force-high-contrast') + $arguments }
-            if ($AccessibilityMode -eq 'reduced-motion') { $arguments = @('--force-prefers-reduced-motion') + $arguments }
-            # Own the process handle and drain both pipes. Refreshing the wrapper
-            # returned by Start-Process can lose a fast-exiting browser's exit code.
-            $start = New-Object System.Diagnostics.ProcessStartInfo
-            $start.FileName = $BrowserPath
-            $start.Arguments = $arguments -join ' '
-            $start.UseShellExecute = $false
-            $start.CreateNoWindow = $true
-            $start.RedirectStandardOutput = $true
-            $start.RedirectStandardError = $true
-            $process = New-Object System.Diagnostics.Process
-            $process.StartInfo = $start
-            try {
-                if (!$process.Start()) { throw "Browser could not start: $name" }
-                $stdout = $process.StandardOutput.ReadToEndAsync()
-                $stderr = $process.StandardError.ReadToEndAsync()
-                if (!$process.WaitForExit(45000)) {
-                    Stop-Process -Id $process.Id -ErrorAction SilentlyContinue
-                    throw "Browser timed out: $name"
-                }
-                $exitCode = $process.ExitCode
-                [IO.File]::WriteAllText($dom, $stdout.GetAwaiter().GetResult())
-                [IO.File]::WriteAllText((Join-Path $out ($name+'.err')), $stderr.GetAwaiter().GetResult())
-            } finally { $process.Dispose() }
-            if ($exitCode -ne 0 -or !(Test-Path $png) -or (Get-Item $png).Length -lt 1000) { throw "Render failed: $name (exit $exitCode)" }
-            $rendered = [IO.File]::ReadAllText($dom, [Text.Encoding]::UTF8)
-            if ($rendered -notmatch 'data-smoke-viewport="(\d+)x(\d+)@1"') { throw "Missing measured viewport: $name" }
-            $actualWidth = [int]$Matches[1]
-            $actualHeight = [int]$Matches[2]
-            if ($actualWidth -ne $size[0] -or $actualHeight -ne $size[1]) {
-                if ($renderAttempt -eq 3) { throw "Could not establish exact viewport: $name ($actualWidth x $actualHeight)" }
-                # Account for platform-specific desktop frame insets. Preserve
-                # every attempted DOM/screenshot and remeasure a fresh process.
-                $windowWidth += $size[0] - $actualWidth
-                $windowHeight += $size[1] - $actualHeight
-                continue
-            }
-            if ($rendered -notmatch 'data-smoke-status="pass"') { throw "DOM smoke failed: $name; inspect $dom" }
-            $results += [pscustomobject]@{page=$page;width=$actualWidth;height=$actualHeight;mode=$AccessibilityMode;status='pass';attempts=$renderAttempt;screenshot=$png}
-            break
-            }
+            $queue.Enqueue([pscustomobject]@{
+                Index        = $itemIndex
+                Page         = $page
+                TargetWidth  = $width
+                TargetHeight = $targetHeight
+                WindowWidth  = $width
+                WindowHeight = $targetHeight
+                Attempt      = 1
+            })
+            $itemIndex++
         }
     }
+
+    $orderedResults = New-Object object[] $itemIndex
+    $active = New-Object System.Collections.Generic.List[object]
+
+    try {
+        while ($queue.Count -gt 0 -or $active.Count -gt 0) {
+            while ($queue.Count -gt 0 -and $active.Count -lt $MaxParallel) {
+                $item = $queue.Dequeue()
+                $name = [IO.Path]::GetFileNameWithoutExtension($item.Page) + '-' + $item.TargetWidth + '-attempt-' + $item.Attempt
+                $png = Join-Path $out ($name + '.png')
+                $dom = Join-Path $out ($name + '.html')
+                $profile = Join-Path $out ($name + '-browser-profile')
+                $arguments = @('--headless=new','--disable-gpu','--force-device-scale-factor=1','--no-first-run','--no-default-browser-check','--disable-background-networking',('--user-data-dir="'+$profile+'"'),('--window-size='+$item.WindowWidth+','+$item.WindowHeight),'--hide-scrollbars','--virtual-time-budget=3000','--dump-dom',('--screenshot="'+$png+'"'),("http://127.0.0.1:$Port/$($item.Page)?smoke-width=$($item.TargetWidth)&smoke-height=$($item.TargetHeight)"))
+                # A virtual screen plus fullscreen avoids desktop window chrome and
+                # minimum-window-width clipping in Chromium's unified headless mode.
+                $arguments = @('--start-fullscreen',('--screen-info={'+$item.WindowWidth+'x'+$item.WindowHeight+'}')) + $arguments
+                if ($AccessibilityMode -eq 'forced-colors') { $arguments = @('--force-high-contrast') + $arguments }
+                if ($AccessibilityMode -eq 'reduced-motion') { $arguments = @('--force-prefers-reduced-motion') + $arguments }
+                # Own the process handle and drain both pipes. Refreshing the wrapper
+                # returned by Start-Process can lose a fast-exiting browser's exit code.
+                $start = New-Object System.Diagnostics.ProcessStartInfo
+                $start.FileName = $BrowserPath
+                $start.Arguments = $arguments -join ' '
+                $start.UseShellExecute = $false
+                $start.CreateNoWindow = $true
+                $start.RedirectStandardOutput = $true
+                $start.RedirectStandardError = $true
+                $process = New-Object System.Diagnostics.Process
+                $process.StartInfo = $start
+                if (!$process.Start()) {
+                    $process.Dispose()
+                    throw "Browser could not start: $name"
+                }
+                $active.Add([pscustomobject]@{
+                    Item      = $item
+                    Name      = $name
+                    Png       = $png
+                    Dom       = $dom
+                    Process   = $process
+                    Stdout    = $process.StandardOutput.ReadToEndAsync()
+                    Stderr    = $process.StandardError.ReadToEndAsync()
+                    Stopwatch = [Diagnostics.Stopwatch]::StartNew()
+                })
+            }
+
+            $progressed = $false
+            for ($i = $active.Count - 1; $i -ge 0; $i--) {
+                $job = $active[$i]
+                if (!$job.Process.HasExited) {
+                    if ($job.Stopwatch.ElapsedMilliseconds -gt 45000) {
+                        Stop-Process -Id $job.Process.Id -Force -ErrorAction SilentlyContinue
+                        throw "Browser timed out: $($job.Name)"
+                    }
+                    continue
+                }
+
+                $progressed = $true
+                $active.RemoveAt($i)
+                try {
+                    # Ensure asynchronous pipe reads finish after process exit.
+                    $job.Process.WaitForExit()
+                    $exitCode = $job.Process.ExitCode
+                    [IO.File]::WriteAllText($job.Dom, $job.Stdout.GetAwaiter().GetResult())
+                    [IO.File]::WriteAllText((Join-Path $out ($job.Name + '.err')), $job.Stderr.GetAwaiter().GetResult())
+                } finally {
+                    $job.Process.Dispose()
+                }
+
+                if ($exitCode -ne 0 -or !(Test-Path $job.Png) -or (Get-Item $job.Png).Length -lt 1000) {
+                    throw "Render failed: $($job.Name) (exit $exitCode)"
+                }
+                $rendered = [IO.File]::ReadAllText($job.Dom, [Text.Encoding]::UTF8)
+                if ($rendered -notmatch 'data-smoke-viewport="(\d+)x(\d+)@1"') {
+                    throw "Missing measured viewport: $($job.Name)"
+                }
+                $actualWidth = [int]$Matches[1]
+                $actualHeight = [int]$Matches[2]
+                $item = $job.Item
+                if ($actualWidth -ne $item.TargetWidth -or $actualHeight -ne $item.TargetHeight) {
+                    if ($item.Attempt -ge 3) {
+                        throw "Could not establish exact viewport: $($job.Name) ($actualWidth x $actualHeight)"
+                    }
+                    # Account for platform-specific desktop frame insets. Preserve
+                    # every attempted DOM/screenshot and remeasure a fresh process.
+                    $queue.Enqueue([pscustomobject]@{
+                        Index        = $item.Index
+                        Page         = $item.Page
+                        TargetWidth  = $item.TargetWidth
+                        TargetHeight = $item.TargetHeight
+                        WindowWidth  = $item.WindowWidth + ($item.TargetWidth - $actualWidth)
+                        WindowHeight = $item.WindowHeight + ($item.TargetHeight - $actualHeight)
+                        Attempt      = $item.Attempt + 1
+                    })
+                    continue
+                }
+                if ($rendered -notmatch 'data-smoke-status="pass"') {
+                    throw "DOM smoke failed: $($job.Name); inspect $($job.Dom)"
+                }
+                $orderedResults[$item.Index] = [pscustomobject]@{
+                    page       = $item.Page
+                    width      = $actualWidth
+                    height     = $actualHeight
+                    mode       = $AccessibilityMode
+                    status     = 'pass'
+                    attempts   = $item.Attempt
+                    screenshot = $job.Png
+                }
+            }
+
+            if (!$progressed -and $active.Count -gt 0) {
+                Start-Sleep -Milliseconds 25
+            }
+        }
+    } finally {
+        foreach ($job in $active) {
+            try {
+                if (!$job.Process.HasExited) {
+                    Stop-Process -Id $job.Process.Id -Force -ErrorAction SilentlyContinue
+                }
+            } catch { }
+            try { $job.Process.Dispose() } catch { }
+        }
+    }
+
+    $results = @($orderedResults)
     $results | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $out 'results.json')
     $version = (Get-Item -LiteralPath $BrowserPath).VersionInfo
     [pscustomobject]@{path=$BrowserPath;product=$version.ProductName;version=$version.ProductVersion;mode=$AccessibilityMode} | ConvertTo-Json | Set-Content (Join-Path $out 'browser.json')

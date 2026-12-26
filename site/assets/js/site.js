@@ -84,26 +84,12 @@
     workshop.classList.toggle('resolved', found);
     before.setAttribute('aria-pressed', String(!found));
     after.setAttribute('aria-pressed', String(found));
-    document.getElementById('demo-state').textContent = found ? '4 familiar faces' : '4 generic icons';
+    document.getElementById('machine-caption').textContent = found ? 'Four icons applied.' : 'Four entries with default icons.';
     document.getElementById('demo-announcement').textContent = found ? 'With KeeFetch: four example entries show their website icons. This is an illustration, not a live fetch.' : 'Before: all four example entries use generic key icons.';
   }
   before.addEventListener('click', function () { showIcons(false); workshop.dispatchEvent(new CustomEvent('keefetch:comparison', {detail: {found: false}})); });
   after.addEventListener('click', function () { showIcons(true); workshop.dispatchEvent(new CustomEvent('keefetch:comparison', {detail: {found: true}})); });
   document.getElementById('demo-controls').hidden = false;
-
-  var controls = document.getElementById('preset-controls');
-  var presetButtons = controls.querySelectorAll('button');
-  var panels = document.querySelectorAll('.preset-panel');
-  function selectPreset(name) {
-    for (var i = 0; i < presetButtons.length; i++) presetButtons[i].setAttribute('aria-pressed', String(presetButtons[i].getAttribute('data-preset') === name));
-    for (var j = 0; j < panels.length; j++) panels[j].hidden = panels[j].id !== 'preset-' + name;
-  }
-  controls.addEventListener('click', function (event) {
-    var button = event.target.closest('button[data-preset]');
-    if (button) selectPreset(button.getAttribute('data-preset'));
-  });
-  selectPreset('everyday');
-  controls.hidden = false;
 
   }
   var copy = document.getElementById('copy-checksum');

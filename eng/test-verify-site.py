@@ -31,7 +31,7 @@ class WebsiteGateTests(unittest.TestCase):
     def test_broken_link(self):
         self.mutate('href="getting-started.html"','href="missing.html"'); self.assert_rejected('broken local link')
     def test_cross_page_fragment(self):
-        self.mutate('getting-started.html#first-run','getting-started.html#missing'); self.assert_rejected('broken fragment')
+        self.mutate('getting-started.html#results','getting-started.html#missing'); self.assert_rejected('broken fragment')
     def test_missing_alt(self):
         self.mutate('alt=""',''); self.assert_rejected('image missing alt')
     def test_insecure_external_url(self):
@@ -45,7 +45,7 @@ class WebsiteGateTests(unittest.TestCase):
     def test_profile_drift(self):
         self.mutate('data-profile-id="everyday"','data-profile-id="stale"'); self.assert_rejected('profile ID/order mismatch')
     def test_stale_generated_claim(self):
-        self.mutate(' s total',' s invented total'); self.assert_rejected('generated content mismatch')
+        self.mutate('It does not send the domain to an icon service.','The domain never leaves your device.'); self.assert_rejected('generated content mismatch')
     def test_stale_study_evidence_link(self):
         self.mutate('/blob/19a0c224ca4dbf7042d22c3497e7599f61937c0b/docs/benchmarks/', '/blob/master/docs/benchmarks/', filename='profiles.html')
         self.assert_rejected('generated content mismatch')

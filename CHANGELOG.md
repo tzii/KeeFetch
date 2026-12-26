@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.4.2] - 2026-12-26
+
+### Changed
+- Batch runs look up each site or Android app once and apply the result to every entry that shares it. In a synthetic 1,000-entry test with 100 unique targets, fetching was 1.9x to 8.3x faster with 47% to 60% fewer requests; vaults with few repeated sites gain less
+- Direct Site tries a site's icons in priority order, three at a time, and stops once it has a strong high-resolution icon. It skips the remaining addresses on a host that cannot be reached
+- Icon checking and conversion decode each image fewer times, and Undo scans the database once instead of once per added icon
+
+### Fixed
+- Temporary provider errors, such as repeated HTTP 429 or 503 responses, are no longer remembered as "no icon" for the rest of a run
+
+### Internal
+- Cached icons are tied to the profile that fetched them, and cached misses expire after two minutes. KeeFetch already clears both when a run ends, so this is a safeguard rather than a visible change
+- CI runs website checks in parallel with the plugin build and caches KeePass, NuGet, pip and Playwright downloads
+
 ## [1.4.1] - 2026-12-17
 
 ### Fixed

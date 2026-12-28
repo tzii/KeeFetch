@@ -5,41 +5,29 @@
 .header-actions { margin-left: 0; }
 .release-strip { padding: .65rem 1.25rem; border-bottom: 1px solid var(--hairline); background: var(--panel); text-align: center; font-size: .875rem; color: var(--muted); }
 .release-strip a { color: var(--ink); text-underline-offset: .24em; }
-.release-strip a:first-child { color: var(--accent); font-weight: 600; }
-.release-strip span { margin-inline: .5em; }
 .button:not(.text-button) { background: var(--accent); color: var(--accent-text); border: 1.5px solid var(--line); box-shadow: 4px 4px 0 var(--line); }
 .button.secondary { background: var(--panel); color: var(--ink); }
 .text-link { display: inline-flex; align-items: center; min-height: 44px; margin-top: .8rem; color: var(--accent); }
-.micro, .eyebrow, .brand small, .compatibility, .hero-note p, .panel-bar h2, .panel-bar .micro, #demo-state, .entry-name, .entry-name strong, .segmented button, .demo-disclaimer, .feature-top > .micro, .workflow p, .workflow-foot, .fine-print, .footer-inner > p, .footer-links, .concept-note { font-size: .875rem !important; }
-/* Keep the workshop prominent. Give release details a quieter reading surface. */
-.hero-description { max-width: 39ch; }
-.hero-tagline, .page-heading h1, .release-intro h2 { text-wrap: balance; }
-.release-section {
-  display: grid;
-  grid-template-columns: minmax(0, .85fr) minmax(0, 1.4fr);
-  gap: clamp(2rem, 5vw, 5rem);
-  margin-block: clamp(3rem, 6vw, 5.5rem);
-  padding: clamp(1.35rem, 3.5vw, 3.25rem);
-  background: var(--panel);
-  border: 1px solid var(--hairline);
-  border-top: 3px solid var(--accent);
-}
-.release-intro h2 { max-width: 14ch; font-size: clamp(2rem, 3.4vw, 3.1rem); }
-.release-intro .eyebrow { color: var(--accent); }
-.release-intro > p:not(.eyebrow) { margin-top: 1rem; max-width: 36ch; color: var(--muted); }
-.release-changes { margin: 0; }
-.release-changes > div { padding-block: 1.1rem; border-top: 1px solid var(--hairline); }
-.release-changes > div:first-child { padding-top: 0; border-top: 0; }
-.release-changes > div:last-child { padding-bottom: 0; }
-.release-changes dt { font-weight: 700; font-size: 1.125rem; letter-spacing: -.02em; }
-.release-changes dd { margin: .25rem 0 0; max-width: 58ch; color: var(--muted); }
+.micro, .eyebrow, .brand small, .compatibility, .hero-note p, .panel-bar h2, .panel-bar .micro, .button-version, .entry-name, .entry-name strong, .segmented button, .feature-top > .micro, .fine-print, .release-meta, .install-steps a, details, .copy-button, #copy-status, .community-links small, .footer-inner > p, .footer-links a, .footer-links button, .concept-note { font-size: .875rem !important; }
+.hero-description { max-width: 48ch; text-wrap: pretty; }
+.hero-tagline, .page-heading h1 { text-wrap: balance; }
 .entry-name { overflow-wrap: anywhere; }
-.preset-panel { background: var(--paper); }
-.preset-panel p + p { margin-top: .6rem; }
-.preset-panel h3, .preset-controls button { font-size: .875rem; }
-.ready #preset-panels { min-height: 13rem; }
+/* The real results window gets most of the row, close to its native width. */
+.results-section { display: grid; grid-template-columns: minmax(0, .5fr) minmax(0, 1fr); gap: 4rem; align-items: center; margin-top: 1.5rem; }
+.results-copy p { margin-top: 1.2rem; color: var(--muted); }
+.results-copy strong { color: var(--ink); }
+.results-section .product-shot { max-width: none; margin: 0; }
+.preset-section { margin-bottom: 4.5rem; }
+.preset-panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin-block: 1.75rem; background: var(--panel); border: 1.5px solid var(--line); }
+.preset-panel { padding: 1.75rem 2rem 2rem; }
+.preset-panel + .preset-panel { border-left: 1px solid var(--hairline); }
+.preset-panel p { margin-top: .75rem; }
+.preset-section > p { color: var(--muted); }
+.link-row { display: flex; flex-wrap: wrap; column-gap: 2rem; margin-top: .8rem; }
+.link-row .text-link { margin-top: 0; }
+/* Without JavaScript the comparison buttons stay hidden, so hide their row too. */
+.demo-bottom:has(> [hidden]) { display: none; }
 .fine-print { margin-block: 1rem; }
-.screenshot-section { margin-block: 4.5rem; }
 .screenshot-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2rem; }
 .product-shot { min-width: 0; max-width: 762px; margin: 2rem 0; }
 .product-shot > a { display: block; background: #f0f0f0; border: 1px solid var(--hairline); }
@@ -72,6 +60,7 @@
 table { width: 100%; min-width: 680px; border-collapse: collapse; text-align: start; font-size: .9375rem; font-variant-numeric: tabular-nums; }
 caption { padding: 1rem; font-weight: 600; text-align: start; background: var(--wash); color: var(--ink); }
 th, td { text-align: start; vertical-align: top; padding: 1.1rem; border-bottom: 1px solid var(--hairline); }
+th { overflow-wrap: normal; }
 thead { background: var(--wash); }
 td { color: var(--muted); }
 td small { display: block; margin-top: .5rem; font-size: .875rem; }
@@ -87,6 +76,8 @@ pre code { padding: 0; background: none; }
 .callout { padding: 2rem; background: var(--wash); margin-top: 2rem; border: 1px solid var(--line); }
 .footer-links a, .footer-links button { min-height: 44px; display: inline-flex; align-items: center; }
 .copy-button { min-height: 44px; }
+.verification > summary::after { content: "+"; font-size: 1.1rem; }
+.verification[open] > summary::after { content: "−"; }
 @media (max-width: 1152px) {
   .site-header { position: relative; }
   .header-actions { margin-left: auto; }
@@ -98,18 +89,19 @@ pre code { padding: 0; background: none; }
   .screenshot-grid .product-shot > a { min-height: 0; }
 }
 @media (max-width: 800px) {
-  .release-section { grid-template-columns: 1fr; }
-  .release-intro > p:not(.eyebrow) { max-width: 58ch; }
+  .results-section, .preset-panels { grid-template-columns: minmax(0, 1fr); }
+  .preset-panel + .preset-panel { border-left: 0; border-top: 1px solid var(--hairline); }
+  .results-section { gap: 2rem; }
   .screenshot-grid { grid-template-columns: 1fr; gap: 1.5rem; }
   .screenshot-grid .product-shot { max-width: 762px; }
-  .ready #preset-panels { min-height: 0; }
 }
 @media (max-width: 520px) {
   .header-inner { gap: .7rem; }
   .brand small { font-size: .75rem !important; }
   .screenshot-grid .product-shot > a { padding: .5rem; }
-  .screenshot-section { margin-block: 3rem; }
-  .preset-controls { grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .results-section { gap: 1.75rem; }
+  .preset-section { margin-bottom: 3rem; }
+  .preset-panel { padding: 1.4rem; }
   .page-heading { padding-top: 2.5rem; }
 }
 @media (forced-colors: active) {
@@ -117,8 +109,6 @@ pre code { padding: 0; background: none; }
   #primary-nav a[aria-current] { text-decoration-color: LinkText; }
 }
 @media print {
-  .release-section { display: block; padding: 1rem 0; margin: 1rem 0; border: 0; }
-  .release-changes > div { break-inside: avoid; }
   .release-strip, .doc-index { display: none; }
   .docs-main { width: 100%; padding: 0; }
   .docs-main section { padding-block: 1rem; }

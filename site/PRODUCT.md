@@ -17,10 +17,13 @@ sample domains. Its before/after interaction is an explicitly labeled illustrati
 
 ## Product truth and boundaries
 
-- The launch copy and downloads target v1.4.0. The screenshot gallery identifies its v1.3 captures.
-  `data/release.json` and the synchronizer own generated release links and labels.
-- `data/profiles-v1.4.json` is the checksum-bound candidate export and owns managed profile facts. Do not tune time budgets,
-  providers, names or evidence as a design change.
+- Copy and downloads target v1.4.1. `data/release.json` and the synchronizer own
+  generated release links, labels and the PLGX checksum.
+- The six core captures come from 1.4, except the results window, which comes from
+  1.4.1. The homepage shows the results window; the getting-started guide shows all six.
+- `data/profiles-v1.4.json` is the checksum-bound export and owns managed profile
+  facts, including the homepage statement of where domains can go. Do not tune time
+  budgets, providers, names or evidence as a design change.
 - Resolver services can receive entry domains. Direct Site can follow asset links
   and redirects to other hosts. Privacy is not a promise of network isolation.
   Reports are exported on request. Exports number entries and can still include hostnames and paths.

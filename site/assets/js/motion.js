@@ -19,8 +19,7 @@
   var KEY = 'keefetch-motion'; // Shared website motion preference.
   var reduce = typeof matchMedia === 'function' ? matchMedia('(prefers-reduced-motion: reduce)') : null;
   var printMedia = typeof matchMedia === 'function' ? matchMedia('print') : null;
-  var supported = typeof Element.prototype.animate === 'function' &&
-    typeof requestAnimationFrame === 'function' && typeof cancelAnimationFrame === 'function';
+  var supported = typeof requestAnimationFrame === 'function' && typeof cancelAnimationFrame === 'function';
   var preference = null;
   var enabled = false;
   var mode = 'idle'; // idle | playing | paused
@@ -34,11 +33,7 @@
   var phase = '';
   var count = -1;
   var renderedFrames = 0;
-  var effects = new Set();
-  var presetEffects = new Set();
   var caption = document.getElementById('machine-caption');
-  var counter = document.getElementById('machine-count');
-  var demoState = document.getElementById('demo-state');
   var announcement = document.getElementById('demo-announcement');
   try { preference = localStorage.getItem(KEY); } catch (_) { /* Memory-only preferences. */ }
   if (preference !== 'on' && preference !== 'off') preference = null;
@@ -92,7 +87,7 @@
   function suspendMotion() {
     suspended = true;
     root.setAttribute('data-motion-suspended', 'true');
-    stopAll();
+    stop(false);
   }
   function releaseSuspension() {
     if (!document.hidden && !printing && !(printMedia && printMedia.matches)) {
@@ -100,16 +95,13 @@
       root.removeAttribute('data-motion-suspended');
     }
   }
-  function setPhase(next, text) {
-    if (phase === next) return;
+  // The caption is the only written status. It changes on a new phase or count.
+  function setStatus(next, delivered, text) {
+    if (phase === next && count === delivered) return;
     phase = next;
+    count = delivered;
     workshop.setAttribute('data-machine-phase', next);
     caption.textContent = text;
-  }
-  function setCount(value) {
-    if (count === value) return;
-    count = value;
-    counter.textContent = ('0' + value).slice(-2);
   }
   function restoreEntries() {
     entries.forEach(function (entry) {
@@ -154,9 +146,7 @@
     opacity(art.appMark, 1); opacity(art.fetchMark, 0);
     art.matches.forEach(function (glyph) { opacity(glyph, 0); });
     restoreEntries();
-    setCount(found ? 4 : 0);
-    setPhase(found ? 'done' : 'ready', found ? 'Four icons applied.' : 'Four entries with default icons.');
-    demoState.textContent = found ? '4 familiar faces' : '4 generic icons';
+    setStatus(found ? 'done' : 'ready', found ? 4 : 0, found ? 'Four icons applied.' : 'Four entries with default icons.');
   }
   function stop(completed) {
     cancelFrame();
@@ -166,11 +156,6 @@
     restingPose();
     buttons();
   }
-  function cancelEffects(group) {
-    Array.from(group).forEach(function (effect) { effect.cancel(); effects.delete(effect); });
-    group.clear();
-  }
-  function stopAll() { stop(false); cancelEffects(effects); presetEffects.clear(); }
 
   // A deterministic pose for an elapsed time: pause/resume is exact, and every
   // replay starts from the same physical positions. No animation promises race.
@@ -217,7 +202,6 @@
     var fetching = ease(progress(t, 230, 180)) * (1 - ease(progress(t, docking[3], 230)));
     opacity(art.appMark, 1 - fetching);
     opacity(art.fetchMark, fetching);
-    setCount(delivered);
     var wake = bump(t, 0, 620);
     var wink = bump(t, 4380, 190);
     var blink = bump(t, 180, 170);
@@ -238,18 +222,18 @@
     translate(art.piston, 0, 9 * piston); translate(art.inlet, 0, -25 * inlet); translate(art.outlet, 0, -23 * outlet);
     opacity(art.sparks, .9 * bump(t, 3940, 440));
     translate(art.sparks, 0, -6 * progress(t, 3940, 440));
-    if (t < 450) setPhase('wake', 'Preparing four entries…');
-    else if (t < arrivals[0]) setPhase('feed', 'Reading entry addresses…');
-    else if (!delivered) setPhase('match', 'Matching website icons…');
-    else if (delivered < 4) setPhase('deliver', 'Applying matched icons…');
-    else setPhase('done', 'Four icons applied.');
+    if (t < 450) setStatus('wake', 0, 'Preparing four entries…');
+    else if (t < arrivals[0]) setStatus('feed', 0, 'Reading entry addresses…');
+    else if (!delivered) setStatus('match', 0, 'Matching website icons…');
+    else if (delivered < 4) setStatus('deliver', delivered, delivered + ' of 4 icons applied…');
+    else setStatus('done', 4, 'Four icons applied.');
   }
   function schedule() {
     var token = generation;
     frame = requestAnimationFrame(function (now) {
       frame = null;
       if (token !== generation || mode !== 'playing') return;
-      if (blocked()) { stopAll(); return; }
+      if (blocked()) { stop(false); return; }
       elapsed = clamp(now - startTime, 0, DURATION);
       render(elapsed);
       if (elapsed >= DURATION) { stop(true); return; }
@@ -267,7 +251,6 @@
     elapsed = 0;
     phase = '';
     workshop.setAttribute('data-sequence', mode);
-    demoState.textContent = 'Illustration in motion';
     render(0);
     startTime = performance.now();
     buttons();
@@ -280,7 +263,6 @@
     render(elapsed);
     mode = 'paused';
     workshop.setAttribute('data-sequence', mode);
-    demoState.textContent = 'Illustration paused';
     announcement.textContent = 'Machine animation paused. Resume continues from this position.';
     buttons();
   }
@@ -289,7 +271,6 @@
     if (!visibleScene()) { stop(false); return; }
     mode = 'playing';
     workshop.setAttribute('data-sequence', mode);
-    demoState.textContent = 'Illustration in motion';
     startTime = performance.now() - elapsed;
     announcement.textContent = 'Machine animation resumed.';
     buttons();
@@ -303,7 +284,7 @@
     toggle.setAttribute('aria-label', reduce && reduce.matches ? 'Animations follow your reduced-motion setting' : enabled ? 'Turn animations off' : 'Turn animations on');
     toggle.querySelector('span').textContent = reduce && reduce.matches ? 'Reduced motion' : enabled ? 'Motion on' : 'Motion off';
     replay.disabled = !enabled;
-    if (!enabled) stopAll();
+    if (!enabled) stop(false);
   }
   toggle.addEventListener('click', function () {
     autoPlayed = true;
@@ -337,26 +318,6 @@
   window.addEventListener('beforeprint', function () { printing = true; suspendMotion(); });
   window.addEventListener('afterprint', function () { printing = false; releaseSuspension(); });
 
-  // Small, finite details elsewhere on the page. Nothing loops while idle.
-  function animate(element, frames, duration, delay, group) {
-    if (!element || blocked()) return;
-    var effect;
-    try { effect = element.animate(frames, {duration: duration, delay: delay || 0, fill: 'none', iterations: 1, easing: 'cubic-bezier(.22,.75,.25,1)'}); }
-    catch (_) { return; }
-    effects.add(effect);
-    if (group) group.add(effect);
-    function clean() { effects.delete(effect); if (group) group.delete(effect); }
-    effect.addEventListener('finish', clean, {once: true});
-    effect.addEventListener('cancel', clean, {once: true});
-  }
-  var steps = Array.from(document.querySelectorAll('.workflow li'));
-  steps.forEach(function (step) {
-    var line = document.createElement('span');
-    line.className = 'workflow-trace'; line.setAttribute('aria-hidden', 'true'); step.appendChild(line);
-  });
-  function detail(element) {
-    animate(element.querySelector('.workflow-trace'), [{transform: 'scaleX(0)', opacity: 1}, {transform: 'scaleX(1)', opacity: 1, offset: .65}, {transform: 'scaleX(1)', opacity: 0}], 700, steps.indexOf(element) * 100);
-  }
   restingPose();
   applyPreference();
   workshop.setAttribute('data-sequence', mode);
@@ -364,32 +325,20 @@
   if (typeof IntersectionObserver === 'function') {
     var observer = new IntersectionObserver(function (entries) {
       entries.forEach(function (entry) {
-        if (entry.target === machine) {
-          if (!entry.isIntersecting) { if (mode === 'playing') stop(false); return; }
-          if (!autoPlayed && entry.intersectionRatio >= .35) {
-            autoPlayed = true;
-            if (workshop.classList.contains('resolved')) play();
-          }
-        } else if (entry.isIntersecting) { detail(entry.target); observer.unobserve(entry.target); }
+        if (!entry.isIntersecting) { if (mode === 'playing') stop(false); return; }
+        if (!autoPlayed && entry.intersectionRatio >= .35) {
+          autoPlayed = true;
+          if (workshop.classList.contains('resolved')) play();
+        }
       });
     }, {threshold: [0, .35]});
     observer.observe(machine);
-    steps.forEach(function (element) { observer.observe(element); });
   }
-  document.querySelectorAll('.wordmark > path').forEach(function (element, i) {
-    animate(element, [{transform: 'translateY(7px)', opacity: .7}, {transform: 'none', opacity: 1}], 330, i * 32);
-  });
-  document.getElementById('preset-controls').addEventListener('click', function (event) {
-    if (!event.target.closest('button[data-preset]')) return;
-    cancelEffects(presetEffects);
-    animate(document.querySelector('.preset-panel:not([hidden])'), [{transform: 'translateY(4px)', opacity: .7}, {transform: 'none', opacity: 1}], 180, 0, presetEffects);
-  });
   // Small public control API for integration and tests. No mutable internals or
   // artificial testing clock is exposed to the page.
   window.KeeFetchMachine = Object.freeze({
     play: play, pause: pause, resume: resume, stop: function () { stop(false); },
     getState: function () { return {mode: mode, elapsed: elapsed, duration: DURATION, enabled: enabled,
-      phase: phase, delivered: count, framePending: frame !== null, renderedFrames: renderedFrames,
-      detailEffects: effects.size}; }
+      phase: phase, delivered: count, framePending: frame !== null, renderedFrames: renderedFrames}; }
   });
 }());

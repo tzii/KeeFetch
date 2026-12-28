@@ -86,7 +86,7 @@ def main() -> int:
                     assert page.locator('#primary-nav a').count() == 8
                     assert page.locator('main').count() == 1
                     page.wait_for_function('Array.from(document.images).every(i => i.complete && i.naturalWidth > 0)')
-                    for selector in ('.icon-button', '.button', '.segmented button', '.motion-toolbar button', '.preset-controls button'):
+                    for selector in ('.icon-button', '.button', '.segmented button', '.motion-toolbar button'):
                         for control in page.locator(selector).all():
                             if control.is_visible():
                                 rect = control.bounding_box()
@@ -169,13 +169,13 @@ def main() -> int:
                     expect(page.locator('#demo')).not_to_have_class(re.compile(r'\bresolved\b'))
                     expect(page.locator('#demo-before')).to_have_attribute('aria-pressed', 'true')
                     page.locator('#demo-after').click()
-                    expect(page.locator('#machine-count')).to_have_text('04', timeout=8000)
+                    expect(page.locator('#machine-caption')).to_have_text('Four icons applied.', timeout=8000)
                     expect(page.locator('#demo-announcement')).to_contain_text('not a live fetch')
                     # Race prevention: rapid switches must end on the last selection.
                     page.evaluate("""() => {for(let i=0;i<10;i++){document.querySelector('#demo-before').click();document.querySelector('#demo-after').click();} document.querySelector('#demo-before').click();}""")
                     page.wait_for_timeout(1000)
                     expect(page.locator('#demo')).not_to_have_class(re.compile(r'\bresolved\b'))
-                    expect(page.locator('#machine-count')).to_have_text('00')
+                    expect(page.locator('#machine-caption')).to_have_text('Four entries with default icons.')
                 for reduced in ('reduce', 'no-preference'):
                     case('demo-' + reduced, demo, width=390, reduced=reduced, screenshot=True)
 
@@ -231,11 +231,7 @@ def main() -> int:
                     expect(page.locator('#demo')).not_to_have_class(re.compile(r'\bresolved\b'))
                     page.locator('#demo-after').focus()
                     page.keyboard.press('Enter')
-                    expect(page.locator('#machine-count')).to_have_text('04', timeout=8000)
-                    page.locator('[data-preset=privacy]').focus()
-                    page.keyboard.press('Space')
-                    expect(page.locator('#preset-privacy')).to_be_visible()
-                    expect(page.locator('#preset-everyday')).to_be_hidden()
+                    expect(page.locator('#machine-caption')).to_have_text('Four icons applied.', timeout=8000)
                 case('keyboard-mobile', keyboard, width=390, screenshot=True)
 
                 def navigation(page, _context):
@@ -246,8 +242,6 @@ def main() -> int:
                     expect(page.locator('#primary-nav a[aria-current]')).to_have_attribute('href', 'privacy.html')
                     page.go_back()
                     expect(page.locator('h1')).to_contain_text('KeeFetch')
-                    page.locator('[data-preset=privacy]').click()
-                    expect(page.locator('#preset-privacy')).to_contain_text('No favicon resolvers')
                 case('subpath-navigation-and-history', navigation, width=390)
 
                 for theme in ('light', 'dark'):
@@ -260,7 +254,7 @@ def main() -> int:
                         })""")
                         page.locator('#demo-before').click()
                         page.locator('#demo-after').click()
-                        expect(page.locator('#machine-count')).to_have_text('04', timeout=8000)
+                        expect(page.locator('#machine-caption')).to_have_text('Four icons applied.', timeout=8000)
                     case('forced-colors-' + theme, forced, width=390, theme=theme, screenshot=True)
 
                 def offline(page, context):
@@ -271,12 +265,44 @@ def main() -> int:
                     assert page.locator('[data-profile-id]').evaluate_all('rows => rows.map(row => row.dataset.profileId)') == ['everyday', 'privacy']
                 case('offline-after-load', offline, width=390)
 
-                def media(page, _context):
+                def profiles_side_by_side(page, _context):
                     visit(page)
-                    assert page.locator('#screenshots img').count() == 6
-                    for image in page.locator('#screenshots img').all():
+                    balanced, privacy = page.locator('#preset-everyday'), page.locator('#preset-privacy')
+                    expect(balanced).to_contain_text('the domain can go to Google, then Twenty Icons')
+                    expect(privacy).to_contain_text('does not send the domain to an icon service')
+                    left, right = balanced.bounding_box(), privacy.bounding_box()
+                    assert abs(left['y'] - right['y']) < 1 and right['x'] >= left['x'] + left['width'] - 1
+                case('profiles-side-by-side', profiles_side_by_side)
+
+                def readable_machine(page, _context):
+                    visit(page)
+                    sizes = page.locator('.motion-toolbar button, #machine-caption, #demo .micro').evaluate_all(
+                        'nodes => nodes.map(n => parseFloat(getComputedStyle(n).fontSize))')
+                    assert len(sizes) >= 5 and min(sizes) >= 14, sizes
+                    filled = page.locator('.hero-actions .primary').evaluate('e => getComputedStyle(e).backgroundColor')
+                    replay = page.locator('#replay-motion').evaluate('e => getComputedStyle(e).backgroundColor')
+                    assert filled != replay, 'Replay must stay secondary to the download'
+                for width in (320, 390, 1440):
+                    case(f'machine-text-size-{width}', readable_machine, width=width)
+
+                def guide_media(page, _context):
+                    visit(page, 'getting-started')
+                    images = page.locator('main .product-shot img')
+                    assert images.count() == 13
+                    for image in images.all():
                         assert image.get_attribute('alt')
                         assert image.evaluate('e => e.closest("a").getAttribute("href") === e.getAttribute("src")')
+                    assert page.locator('main a[href$=".mp4"]').count() == 3
+                case('guide-screenshots-and-walkthroughs', guide_media)
+
+                def media(page, _context):
+                    visit(page)
+                    image = page.locator('#screenshots img')
+                    expect(image).to_have_count(1)
+                    expect(image).to_have_attribute('src', 'assets/media/completion-summary.png')
+                    assert image.get_attribute('alt')
+                    assert image.evaluate('e => e.closest("a").getAttribute("href") === e.getAttribute("src")')
+                    assert page.evaluate("document.querySelector('.hero').nextElementSibling.id") == 'screenshots'
                     page.locator('.verification summary').click()
                     if release.get('plgxSha256'):
                         expect(page.locator('#checksum')).to_have_text(release['plgxSha256'])

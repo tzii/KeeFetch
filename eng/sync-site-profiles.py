@@ -53,17 +53,25 @@ def replace_block(text, name, content):
     return before + start + '\n' + content + '\n' + end + after
 
 def profile_presets_markup(data):
-    profiles = [p for p in data['profiles'] if p['isVisible']]
-    buttons, panels = [], []
+    """Side-by-side homepage summaries of who can receive an entry's domain."""
+    panels = []
     e = html.escape
-    for p in profiles:
+    for p in (p for p in data['profiles'] if p['isVisible']):
+        if p['providerIds'][0] != 'direct-site' or not p['stopAfterStrongResolved']:
+            raise ValueError('homepage profile copy assumes the website is asked first')
         key = e(p['id'], quote=True)
-        name = e(p['displayName'])
-        buttons.append(f'<button type="button" data-preset="{key}" aria-controls="preset-{key}" aria-pressed="{str(p["id"] == "everyday").lower()}">{name}</button>')
-        chain = ' → '.join(PROVIDERS[x] for x in p['providerIds'])
-        policy = 'No favicon resolvers or Android store lookup. Site-linked hosts and redirects remain possible.' if p['id'] == 'privacy' else 'Enabled favicon resolvers may receive the entry’s domain.'
-        panels.append(f'<article class="preset-panel" id="preset-{key}" data-profile-id="{key}"><h3>{name}{" · Recommended" if p["id"] == "everyday" else ""}</h3><p class="preset-hook">{e(p["intendedUse"])}</p><p>{e(chain)} · {p["cumulativeTimeoutMs"]/1000:g} s total per-entry budget.</p><p>{policy} Synthetic fallbacks are disabled.</p></article>')
-    return '<div class="preset-controls" role="group" aria-label="Explore fetch profiles" id="preset-controls" hidden>' + ''.join(buttons) + '</div><div id="preset-panels">' + ''.join(panels) + '</div>'
+        default = ' (default)' if p['id'] == 'everyday' else ''
+        resolvers = [PROVIDERS[x] for x in p['providerIds'][1:]]
+        if resolvers:
+            policy = f'KeeFetch asks the entry’s website first. If the website has no strong icon, the domain can go to {", then ".join(resolvers)}.'
+        else:
+            policy = 'KeeFetch asks only the entry’s website. It does not send the domain to an icon service.'
+        if p['allowAndroidStoreLookup']:
+            android = 'For Android app entries, the package name can go to Google Play.'
+        else:
+            android = 'Google Play lookup for Android app entries is off.'
+        panels.append(f'<article class="preset-panel" id="preset-{key}" data-profile-id="{key}"><h3>{e(p["displayName"])}{default}</h3><p>{e(policy)}</p><p>{android}</p></article>')
+    return '<div class="preset-panels">' + ''.join(panels) + '</div>'
 
 
 def release_profiles(site):
@@ -92,7 +100,7 @@ def expected_pages(site):
     else:
         verification = f'<p><a href="{e(release["releaseUrl"],quote=True)}">Release assets and verification details ↗</a></p>'
     blocks = {
-        'RELEASE_STATUS': f'<a href="index.html#features">What’s new in KeeFetch {version}</a><span aria-hidden="true"> · </span><a href="{e(release["releaseUrl"],quote=True)}">Release notes ↗</a>',
+        'RELEASE_STATUS': f'<a href="{e(release["releaseUrl"],quote=True)}">KeeFetch {version} release notes ↗</a>',
         'RELEASE_FOOTER': f'<a href="{e(release["releaseUrl"],quote=True)}">Stable v{version}</a>',
         'RELEASE_DOWNLOAD': f'<a class="button" href="{e(release["plgxUrl"],quote=True)}">Download PLGX · v{version}</a>',
         'PROFILE_FALLBACK': profile_markup(data),

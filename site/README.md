@@ -22,10 +22,11 @@ and builds the website, then deploys that directory when website changes reach
 `master` (or the workflow is dispatched manually). The public website is
 [tzii.github.io/KeeFetch](https://tzii.github.io/KeeFetch/).
 
-Release links, profile summary cards and comparison tables are synchronized from
+Release links, homepage profile summaries and comparison tables are synchronized from
 `data/release.json` and its versioned profile snapshot by `eng/sync-site-profiles.py`.
 Preserve the generated block markers. Run the synchronizer without `--check`
-after changing those inputs. The launch site targets v1.4.0. Publish it alongside the matching GitHub release with KeeFetch.plgx, KeeFetch.dll and SHA256SUMS.txt attached.
+after changing those inputs. The site targets v1.4.1, whose GitHub release has
+KeeFetch.plgx, KeeFetch.dll and SHA256SUMS.txt attached.
 
 The theme and motion controls save device-local preferences when storage is
 available. System reduced motion takes precedence. Content, primary navigation,

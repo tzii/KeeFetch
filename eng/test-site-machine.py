@@ -80,8 +80,7 @@ def main() -> int:
             expect(page.locator('#demo')).to_have_attribute('data-sequence','playing')
         def finished(page):
             expect(page.locator('#demo')).to_have_attribute('data-sequence','idle',timeout=8000)
-            expect(page.locator('#machine-count')).to_have_text('04')
-            expect(page.locator('#demo-state')).to_have_text('4 familiar faces')
+            expect(page.locator('#machine-caption')).to_have_text('Four icons applied.')
             assert state(page)['framePending'] is False
         def case(name, action, *, width=1440, reduced='no-preference', init=None, js=True, touch=False, theme='light'):
             context = browser.new_context(viewport={'width':width,'height':1050}, color_scheme=theme,
@@ -201,14 +200,13 @@ def main() -> int:
             start(page);page.wait_for_timeout(400);page.locator('#demo-before').click()
             idle(page);frozen(page)
             expect(page.locator('#demo-before')).to_have_attribute('aria-pressed','true')
-            expect(page.locator('#machine-count')).to_have_text('00')
-            expect(page.locator('#demo-state')).to_have_text('4 generic icons')
+            expect(page.locator('#machine-caption')).to_have_text('Four entries with default icons.')
             assert page.locator('.found-icon').evaluate_all('els=>els.every(e=>getComputedStyle(e).opacity==="0")')
         case('before-interrupts-and-cleans-all-visual-overrides',before)
 
         def paused_before(page,ctx):
             start(page);page.locator('#pause-machine').click();page.locator('#demo-before').click()
-            idle(page);frozen(page);expect(page.locator('#machine-count')).to_have_text('00')
+            idle(page);frozen(page);expect(page.locator('#machine-caption')).to_have_text('Four entries with default icons.')
         case('before-also-cleans-up-a-paused-batch',paused_before)
 
         def replay_paused(page,ctx):
@@ -240,9 +238,9 @@ def main() -> int:
             idle(page);frozen(page)
             expect(page.locator('#replay-motion')).to_be_disabled()
             expect(page.locator('#pause-machine')).to_be_disabled()
-            expect(page.locator('#machine-count')).to_have_text('04')
-            page.locator('#demo-before').click();expect(page.locator('#machine-count')).to_have_text('00')
-            page.locator('#demo-after').click();expect(page.locator('#machine-count')).to_have_text('04')
+            expect(page.locator('#machine-caption')).to_have_text('Four icons applied.')
+            page.locator('#demo-before').click();expect(page.locator('#machine-caption')).to_have_text('Four entries with default icons.')
+            page.locator('#demo-after').click();expect(page.locator('#machine-caption')).to_have_text('Four icons applied.')
             assert page.evaluate(ACTIVE)==0
         case('motion-off-settles-result-and-comparison-still-works',off)
         case('denied-storage-does-not-break-run-or-stop',off,init=DENIED)
@@ -261,7 +259,7 @@ def main() -> int:
             expect(page.locator('#replay-motion')).to_be_disabled()
             idle(page);frozen(page)
             page.locator('#demo-before').click();page.locator('#demo-after').click()
-            expect(page.locator('#machine-count')).to_have_text('04')
+            expect(page.locator('#machine-caption')).to_have_text('Four icons applied.')
             assert page.evaluate(ACTIVE)==0
         case('system-reduced-motion-static-at-load',reduced,reduced='reduce')
         def live_reduced(page,ctx):
@@ -279,13 +277,14 @@ def main() -> int:
             expect(page.locator('html')).to_have_attribute('data-motion','off')
             expect(page.locator('#replay-motion')).to_be_disabled()
             page.locator('#demo-before').click();page.locator('#demo-after').click()
-            idle(page);expect(page.locator('#machine-count')).to_have_text('04')
-        case('missing-web-animation-api-leaves-the-page-usable',no_api,init='Element.prototype.animate=undefined')
+            idle(page);expect(page.locator('#machine-caption')).to_have_text('Four icons applied.')
         case('missing-request-animation-frame-leaves-the-page-usable',no_api,init='window.requestAnimationFrame=undefined')
-        def rejected_details(page,ctx):
-            start(page);page.locator('#pause-machine').click();frozen(page)
-        case('optional-waapi-effects-throwing-do-not-break-the-machine',rejected_details,
-             init="Element.prototype.animate=function(){throw new Error('Deliberate optional-effect failure')}")
+        def only_machine_moves(page,ctx):
+            page.evaluate("scrollTo(0,document.body.scrollHeight)");page.wait_for_timeout(300)
+            page.evaluate("scrollTo(0,0)");start(page);finished(page)
+            assert page.evaluate('__effects')==0, 'An element outside the machine clock was animated'
+        case('machine-clock-is-the-only-script-animation',only_machine_moves,
+             init="window.__effects=0;const animate=Element.prototype.animate;Element.prototype.animate=function(...a){window.__effects++;return animate.apply(this,a)}")
         def no_observer(page,ctx):
             idle(page);frozen(page);start(page)
         case('missing-intersection-observer-manual-replay-still-works',no_observer,init='window.IntersectionObserver=undefined')

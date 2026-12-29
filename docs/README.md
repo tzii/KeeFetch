@@ -4,6 +4,7 @@ Start with the [user guide](https://tzii.github.io/KeeFetch/getting-started.html
 
 ## Release and engineering records
 
+- [v1.4.2 release notes](releases/v1.4.2.md)
 - [v1.3.0 release notes](releases/v1.3.0.md)
 - [Published release verification](validation/2026-09-11-v1.3-publication.md)
 - [Release validation and accepted packages](validation/v1.3-release-validation.md)

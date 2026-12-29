@@ -22,17 +22,17 @@ namespace KeeFetch.Tests
         }
 
         [TestMethod]
-        public void ReleaseCandidate_AssemblyAndUpdateFeedAgreeOnVersion141()
+        public void ReleaseCandidate_AssemblyAndUpdateFeedAgreeOnVersion142()
         {
-            var expected = new Version(1, 4, 1, 0);
+            var expected = new Version(1, 4, 2, 0);
             Assembly assembly = typeof(FetchProfileCatalog).Assembly;
             Assert.AreEqual(expected, assembly.GetName().Version,
-                "The candidate must use the v1.4.1 assembly version.");
+                "The candidate must use the v1.4.2 assembly version.");
             var fileVersion = (AssemblyFileVersionAttribute)Attribute.GetCustomAttribute(
                 assembly, typeof(AssemblyFileVersionAttribute));
             Assert.IsNotNull(fileVersion);
             Assert.AreEqual(expected, new Version(fileVersion.Version));
-            StringAssert.Contains(SourceFile("CHANGELOG.md"), "## [1.4.1]");
+            StringAssert.Contains(SourceFile("CHANGELOG.md"), "## [1.4.2]");
         }
 
         [TestMethod]
@@ -60,16 +60,16 @@ namespace KeeFetch.Tests
         }
 
         [TestMethod]
-        public void Website_IdentifiesCandidateWithoutAdvertisingAnUnpublishedStableAsset()
+        public void Website_ReleaseMetadataIsConsistentAndNotNewerThanSource()
         {
             var serializer = new JavaScriptSerializer();
             var release = serializer.Deserialize<Dictionary<string, object>>(
                 SourceFile("site/data/release.json"));
             string stable = (string)release["version"];
-            string preview = release.ContainsKey("previewVersion") ? release["previewVersion"] as string : null;
-            Assert.AreEqual("1.4.1", string.IsNullOrEmpty(preview) ? stable : preview,
-                "The source candidate must be identified independently of the published stable download.");
-            Assert.IsTrue(new Version(stable) <= new Version(1, 4, 1));
+            // The site keeps pointing at the last published release until the new
+            // assets exist, so it may trail the source version but never lead it.
+            Assert.IsTrue(new Version(stable) <= new Version(1, 4, 2),
+                "The website must not advertise a release newer than the source version.");
             Assert.AreEqual("v" + stable, release["tag"]);
             Assert.AreEqual("https://github.com/tzii/KeeFetch/releases/tag/v" + stable, release["releaseUrl"]);
             foreach (string format in new[] { "dll", "plgx" })

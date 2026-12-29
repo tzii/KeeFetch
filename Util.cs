@@ -504,6 +504,16 @@ namespace KeeFetch
         internal static bool InspectAndNormalizeImage(byte[] data, out byte[] normalizedPng,
             out int width, out int height, out string format, out bool isBlank)
         {
+            bool hasWhiteBackground;
+            return InspectAndNormalizeImage(data, out normalizedPng, out width, out height,
+                out format, out isBlank, out hasWhiteBackground);
+        }
+
+        internal static bool InspectAndNormalizeImage(byte[] data, out byte[] normalizedPng,
+            out int width, out int height, out string format, out bool isBlank,
+            out bool hasWhiteBackground)
+        {
+            hasWhiteBackground = false;
             normalizedPng = null;
             width = 0;
             height = 0;
@@ -546,6 +556,7 @@ namespace KeeFetch
                 }
 
                 isBlank = IsProbablyBlankBitmap(bitmap);
+                hasWhiteBackground = HasOpaqueWhiteBorder(bitmap);
 
                 try
                 {
@@ -605,6 +616,34 @@ namespace KeeFetch
             {
                 if (bitmap != null) bitmap.Dispose();
             }
+        }
+
+        /// <summary>
+        /// True when the whole outer edge is opaque white, as in icons a site
+        /// flattened onto a white square for home screens.
+        /// </summary>
+        private static bool HasOpaqueWhiteBorder(Bitmap bitmap)
+        {
+            int right = bitmap.Width - 1;
+            int bottom = bitmap.Height - 1;
+            const int steps = 16;
+            for (int i = 0; i <= steps; i++)
+            {
+                int x = right * i / steps;
+                int y = bottom * i / steps;
+                if (!IsOpaqueWhite(bitmap.GetPixel(x, 0)) || !IsOpaqueWhite(bitmap.GetPixel(x, bottom)) ||
+                    !IsOpaqueWhite(bitmap.GetPixel(0, y)) || !IsOpaqueWhite(bitmap.GetPixel(right, y)))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private static bool IsOpaqueWhite(Color color)
+        {
+            return color.A >= 250 && color.R >= 250 && color.G >= 250 && color.B >= 250;
         }
 
         private static bool IsProbablyBlankBitmap(Bitmap bitmap)

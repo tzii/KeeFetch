@@ -16,6 +16,7 @@ namespace KeeFetch.IconSelection
         public bool IsSynthetic { get; set; }
         public bool IsPlaceholderSuspected { get; set; }
         public bool IsBlankSuspected { get; set; }
+        public bool HasWhiteBackground { get; set; }
         public double ConfidenceScore { get; set; }
         public string Notes { get; set; }
     }

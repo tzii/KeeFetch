@@ -11,7 +11,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - Batch runs look up each site or Android app once and apply the result to every entry that shares it. In a synthetic 1,000-entry test with 100 unique targets, fetching was 1.9x to 8.3x faster with 47% to 60% fewer requests; vaults with few repeated sites gain less
-- Direct Site tries a site's icons in priority order, three at a time, and stops once it has a strong high-resolution icon. It skips the remaining addresses on a host that cannot be reached
+- Direct Site tries a site's icons in priority order, three at a time, and stops once it has a strong high-resolution icon. If that icon sits on a white square, it still checks for a better one. It skips the remaining addresses on a host that cannot be reached
 - Icon checking and conversion decode each image fewer times, and Undo scans the database once instead of once per added icon
 
 ### Fixed

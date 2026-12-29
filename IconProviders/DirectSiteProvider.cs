@@ -241,6 +241,8 @@ namespace KeeFetch.IconProviders
                     c.Tier == IconTier.SiteCanonical &&
                     !c.IsSvg &&
                     !c.IsBlankSuspected &&
+                    // The site may also offer the same icon without the white square.
+                    !c.HasWhiteBackground &&
                     c.ConfidenceScore >= 0.96 &&
                     Math.Max(c.Width, c.Height) >= minPreferredSide)
                 {
@@ -650,8 +652,9 @@ namespace KeeFetch.IconProviders
             int height;
             string format;
             bool blank;
+            bool whiteBackground;
             if (!Util.InspectAndNormalizeImage(data, out normalizedPng, out width, out height,
-                out format, out blank))
+                out format, out blank, out whiteBackground))
             {
                 return null;
             }
@@ -676,6 +679,7 @@ namespace KeeFetch.IconProviders
                 IsSynthetic = false,
                 IsPlaceholderSuspected = false,
                 IsBlankSuspected = blank,
+                HasWhiteBackground = whiteBackground,
                 ConfidenceScore = score,
                 Notes = link.SourceType
             };

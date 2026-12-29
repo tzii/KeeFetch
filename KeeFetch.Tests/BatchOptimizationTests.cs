@@ -158,6 +158,51 @@ namespace KeeFetch.Tests
         }
 
         [TestMethod]
+        public async Task DirectSite_WhiteBackgroundAppleIcon_StillFindsTransparentManifestIcon()
+        {
+            const string html = "<html><head>" +
+                "<link rel=\"apple-touch-icon\" sizes=\"180x180\" href=\"/apple-touch-icon.png\">" +
+                "<link rel=\"manifest\" href=\"/site.webmanifest\">" +
+                "</head></html>";
+            byte[] whiteApple = LogoPng(180, Color.White);
+            byte[] transparent = LogoPng(512, Color.Transparent);
+
+            var handler = new CountingHandler((req, ct) =>
+            {
+                string path = req.RequestUri.AbsolutePath;
+                if (path == "/") return Task.FromResult(OkText(req, html));
+                if (path == "/apple-touch-icon.png") return Task.FromResult(OkBytes(req, whiteApple));
+                if (path == "/site.webmanifest")
+                    return Task.FromResult(OkText(req, "{\"icons\":[{\"src\":\"/mf-512.png\",\"sizes\":\"512x512\"}]}", "application/json"));
+                if (path == "/mf-512.png") return Task.FromResult(OkBytes(req, transparent));
+                return Task.FromResult(Status(req, HttpStatusCode.NotFound));
+            });
+
+            SharedHttp.ReplaceClientForTests(new HttpClient(handler));
+            var config = new Configuration(new AceCustomConfig()) { FetchProfileId = "privacy" };
+            var result = await new FaviconDownloader(config).DownloadAsync("https://white-apple.example/");
+
+            Assert.AreEqual(FaviconStatus.Success, result.Status);
+            using (var stream = new MemoryStream(result.IconData))
+            using (var bitmap = new Bitmap(stream))
+                Assert.AreEqual(0, bitmap.GetPixel(0, 0).A, "The transparent icon should be used, not the one on a white square.");
+        }
+
+        private static byte[] LogoPng(int size, Color background)
+        {
+            using (var bitmap = new Bitmap(size, size))
+            using (var graphics = Graphics.FromImage(bitmap))
+            using (var stream = new MemoryStream())
+            {
+                graphics.Clear(background);
+                graphics.FillRectangle(Brushes.Black, size / 4, size / 4, size / 2, size / 4);
+                graphics.FillRectangle(Brushes.Red, size / 4, size / 2, size / 2, size / 4);
+                bitmap.Save(stream, System.Drawing.Imaging.ImageFormat.Png);
+                return stream.ToArray();
+            }
+        }
+
+        [TestMethod]
         public async Task DirectSite_DeferredManifest_StillRunsWhenHtmlIconMisses()
         {
             const string html = "<html><head>" +

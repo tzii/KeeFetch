@@ -10,6 +10,7 @@ namespace KeeFetch.Settings
         private SettingsDraft boundDraft;
 
         public event EventHandler ProfileChanged;
+        public event EventHandler OriginPolicyChanged;
 
         public OverviewSettingsPage()
         {
@@ -34,6 +35,7 @@ namespace KeeFetch.Settings
             }
             cmbProfile.Items.Add(new ProfileListItem("custom", "Custom"));
 
+            chkStrictSameOrigin.Checked = draft.StrictSameOrigin;
             SelectProfile(draft.ProfileId);
             UpdateProfileDescription();
             isLoading = false;
@@ -46,6 +48,7 @@ namespace KeeFetch.Settings
 
             ProfileListItem selected = cmbProfile.SelectedItem as ProfileListItem;
             draft.ProfileId = selected != null ? selected.Id : "custom";
+            draft.StrictSameOrigin = chkStrictSameOrigin.Checked;
         }
 
         public void FocusControl(string controlKey)
@@ -90,8 +93,28 @@ namespace KeeFetch.Settings
                 handler(this, EventArgs.Empty);
         }
 
+        private void chkStrictSameOrigin_CheckedChanged(object sender, EventArgs e)
+        {
+            if (isLoading) return;
+
+            UpdateProfileDescription();
+            if (boundDraft != null) boundDraft.StrictSameOrigin = chkStrictSameOrigin.Checked;
+            EventHandler handler = OriginPolicyChanged;
+            if (handler != null) handler(this, EventArgs.Empty);
+        }
+
         private void UpdateProfileDescription()
         {
+            cmbProfile.Enabled = !chkStrictSameOrigin.Checked;
+            if (chkStrictSameOrigin.Checked)
+            {
+                lblRecommended.Text = ProfilePresentation.OriginContacts;
+                lblProfileDescription.Text =
+                    "KeeFetch skips links and redirects to other origins, title guesses and Android apps. " +
+                    "Turn this off to use your saved profile again.";
+                return;
+            }
+
             ProfileListItem item = cmbProfile.SelectedItem as ProfileListItem;
             string profileId = item == null ? ProfilePresentation.CustomProfileId : item.Id;
 

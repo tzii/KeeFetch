@@ -17,12 +17,21 @@ namespace KeeFetch.Settings
 
             chkPrefixUrls.Checked = draft.PrefixUrls;
             chkUseTitleField.Checked = draft.UseTitleField;
+            SetStrictSameOrigin(draft.StrictSameOrigin);
             chkSkipExistingIcons.Checked = draft.SkipExistingIcons;
             chkReviewFirst.Checked = draft.ReviewFirst;
             chkAutoSave.Checked = draft.AutoSave;
             numMaxIconSize.Value = Math.Max(numMaxIconSize.Minimum,
                 Math.Min(numMaxIconSize.Maximum, draft.MaxIconSize));
             txtIconNamePrefix.Text = draft.IconNamePrefix ?? string.Empty;
+        }
+
+        internal void SetStrictSameOrigin(bool strict)
+        {
+            chkUseTitleField.Enabled = !strict;
+            lblTitleFieldHint.Text = strict
+                ? "Strict same-origin mode skips entries without a web address."
+                : "A guessed address such as mybank.com may be sent to the profile's icon services.";
         }
 
         public void SaveToDraft(SettingsDraft draft)

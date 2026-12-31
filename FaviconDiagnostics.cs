@@ -87,6 +87,9 @@ namespace KeeFetch
             if (result.Status == FaviconStatus.Success)
                 return string.Empty;
 
+            if (result.Status == FaviconStatus.BlockedByPolicy)
+                return "blocked-by-policy";
+
             bool attemptedProvider = result.AttemptedProviders != null &&
                                      result.AttemptedProviders.Any(p => !string.IsNullOrWhiteSpace(p));
             if (!attemptedProvider)

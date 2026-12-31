@@ -9,6 +9,7 @@ namespace KeeFetch.Settings
     {
         private bool isLoading;
         private bool isCustom;
+        private string profileHint;
 
         /// <summary>Raised when the user asks to edit providers of a managed profile.</summary>
         public event EventHandler CustomizeRequested;
@@ -36,15 +37,24 @@ namespace KeeFetch.Settings
                 clbProviders.SelectedIndex = 0;
 
             isCustom = string.Equals(draft.ProfileId, "custom", StringComparison.OrdinalIgnoreCase);
-            clbProviders.Enabled = isCustom;
-            btnProviderReset.Enabled = isCustom;
             btnProviderReset.Visible = isCustom;
             btnCustomize.Visible = !isCustom;
-            lblProviderHint.Text = isCustom
+            profileHint = isCustom
                 ? "Check the providers KeeFetch may use. KeeFetch asks every checked provider for each entry, in this order, and keeps the best icon. Third-party services receive the entry's domain."
                 : ProfilePresentation.DisplayName(draft.ProfileId) +
                   " uses the checked providers, in this order. Choose Customize to pick your own.";
             isLoading = false;
+            SetStrictSameOrigin(draft.StrictSameOrigin);
+        }
+
+        internal void SetStrictSameOrigin(bool strict)
+        {
+            clbProviders.Enabled = isCustom && !strict;
+            btnProviderReset.Enabled = isCustom && !strict;
+            btnCustomize.Enabled = !strict;
+            lblProviderHint.Text = strict
+                ? "Strict same-origin mode uses only Direct Site. Your saved provider choices are shown below."
+                : profileHint;
             UpdateMoveButtons();
         }
 
@@ -158,8 +168,8 @@ namespace KeeFetch.Settings
         private void UpdateMoveButtons()
         {
             int index = clbProviders.SelectedIndex;
-            btnProviderUp.Enabled = isCustom && index > 0;
-            btnProviderDown.Enabled = isCustom && index >= 0 && index < clbProviders.Items.Count - 1;
+            btnProviderUp.Enabled = clbProviders.Enabled && index > 0;
+            btnProviderDown.Enabled = clbProviders.Enabled && index >= 0 && index < clbProviders.Items.Count - 1;
         }
     }
 }

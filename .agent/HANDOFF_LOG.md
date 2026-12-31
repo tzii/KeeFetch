@@ -1,3 +1,5 @@
+2026-12-31 · tzii · REVIEW · Addressed follow-up findings on the download safeguards in #36 and #37. Verify both modes with a disposable vault and internal sites before release.
+2026-12-31 · tzii · REVIEW · Guarded reviewed writes and Undo in #36 and added opt-in strict same-origin fetching in #37. Local gates and CI passed on both implementations. Human KeePass verification remains.
 2026-12-31 · tzii · WORKING · Added optional per-entry icon review and disposable-database tests on top of #34. Check the pull request gates and exercise the plugin in KeePass before release.
 2026-12-31 · tzii · WORKING · Isolated Android package icons, handled manifest redirects and added smoke-server ownership checks and failure diagnostics. Check the pull request builds before review.
 2026-12-29 · Claude Opus 5.6 · REVIEW · Published KeeFetch v1.4.2 (tag 33b8100, CI run 52604655686) with the KeePass-tested PLGX (c22661ad…) and DLL (4e85a497…), then merged PR #32 (c662acb) and prepared the v1.4.2 website update.

@@ -29,6 +29,7 @@ namespace KeeFetch
             UiAssets.PrepareDialog(this);
             LoadPagesFromDraft();
             overviewPage.ProfileChanged += overviewPage_ProfileChanged;
+            overviewPage.OriginPolicyChanged += delegate { UpdateOriginPolicy(); };
             providerPage.CustomizeRequested += providerPage_CustomizeRequested;
         }
 
@@ -44,6 +45,15 @@ namespace KeeFetch
             downloadPage.LoadFromDraft(draft);
             providerPage.LoadFromDraft(draft);
             advancedPage.LoadFromDraft(draft);
+        }
+
+        private void UpdateOriginPolicy()
+        {
+            // Keep unsaved profile edits intact while the override is toggled.
+            providerPage.SetStrictSameOrigin(draft.StrictSameOrigin);
+            advancedPage.SetStrictSameOrigin(draft.StrictSameOrigin);
+            downloadPage.SetStrictSameOrigin(draft.StrictSameOrigin);
+            ClearValidationErrors();
         }
 
         private void overviewPage_ProfileChanged(object sender, EventArgs e)

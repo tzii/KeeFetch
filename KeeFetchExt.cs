@@ -359,7 +359,8 @@ namespace KeeFetch
                 ? string.Format("Download favicons for {0} {1} {2}?", total, Plural(total, "entry", "entries"), scope)
                 : string.Format("Download favicons for {0} of the {1} entries {2}?", toFetch, total, scope));
             lines.Add(string.Empty);
-            lines.Add("Profile: " + ProfilePresentation.DisplayName(config.FetchProfileId));
+            lines.Add("Profile: " + ProfilePresentation.DisplayName(config.StrictSameOrigin
+                ? ProfilePresentation.StrictSameOriginId : config.FetchProfileId));
             lines.Add(DescribeContacts(config));
             if (withCustomIcon > 0)
             {
@@ -385,6 +386,7 @@ namespace KeeFetch
             try
             {
                 FetchExecutionPolicy policy = FetchExecutionPolicy.Resolve(config);
+                if (policy.StrictSameOrigin) return ProfilePresentation.OriginContacts;
                 return ProfilePresentation.ContactsLine(policy.ProviderIds, policy.AllowAndroidStoreLookup);
             }
             catch (Exception ex)

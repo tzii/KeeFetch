@@ -1,14 +1,14 @@
 # KeeFetch current state
 
-Status:  WORKING
+Status:  REVIEW
 Agent:   tzii
 
-Focus:   Review individual icon changes before applying a batch.
-Next:    Check the build and website jobs on the pull request.
-Pointer: feat/selective-icon-approval
-As-of:   2026-12-31 · based on master 8bb2251
+Focus:   Validate the download safeguards in KeePass.
+Next:    Exercise the DLL and PLGX separately with a disposable database before the merge decision.
+Pointer: https://github.com/tzii/KeeFetch/pull/37
+As-of:   2026-12-31 · based on master 1d3c475
 
 Notes:
-- The Android cache and site smoke fixes merged in #34.
-- Review first is opt-in under Downloads. Only checked, current entries enter the history and undo path.
-- Verify with a disposable KeePass vault, including lock, retry and undo, before release.
+- PR #36 guards immediate and reviewed icon writes, Undo and save after #35. Check cancellation, lock and switching databases.
+- PR #37 adds the optional Strict same-origin override on top of #34 and #35. Check a sign-in redirect and returning to the saved profile.
+- These branches were tested separately. The origin restriction applies to URLs only. Check both snapshots and route handling after integration.

@@ -200,12 +200,19 @@ namespace KeeFetch
             return colon + 1 >= trimmed.Length || !char.IsDigit(trimmed[colon + 1]);
         }
 
+        // Uri.Host, AbsoluteUri and SchemeAndServer discard an IPv6 zone identifier.
+        // Never group such an entry with an unscoped address or fetch it on another interface.
+        internal static bool HasIpv6Scope(Uri uri)
+        {
+            return uri.HostNameType == UriHostNameType.IPv6 && uri.IdnHost.IndexOf('%') >= 0;
+        }
+
         /// <summary>
-        /// Returns a normalized origin cache key in the form scheme://host:port.
+        /// Returns scheme://host:port, or null when the origin cannot be represented safely.
         /// </summary>
         public static string GetNormalizedOriginKey(Uri uri)
         {
-            if (uri == null)
+            if (uri == null || HasIpv6Scope(uri))
                 return null;
 
             string scheme = (uri.Scheme ?? "https").ToLowerInvariant();

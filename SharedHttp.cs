@@ -165,6 +165,14 @@ namespace KeeFetch
 
             for (int hop = 0; ; hop++)
             {
+                // A discovered icon or manifest can already point elsewhere.
+                // Apply the same gate before the first send and each redirect.
+                if (!allowHop(current))
+                {
+                    Logger.Warn(logName, "Request blocked by policy.");
+                    return null;
+                }
+
                 HttpRequestMessage request;
                 try
                 {
@@ -204,12 +212,6 @@ namespace KeeFetch
                 if (hop >= MaxManualRedirects)
                 {
                     Logger.Warn(logName, "Redirect limit exceeded at " + current);
-                    return null;
-                }
-
-                if (!allowHop(next))
-                {
-                    Logger.Warn(logName, "Refused redirect to disallowed host " + next.Host);
                     return null;
                 }
 

@@ -71,7 +71,6 @@ namespace KeeFetch.Settings
             ConfigureCheckBox(chkAutoSave, "chkAutoSave", "Save the &database after icons are applied", "Save database after download", 4);
 
             lblTitleFieldHint.Name = "lblTitleFieldHint";
-            lblTitleFieldHint.Text = "A guessed address such as mybank.com may be sent to the profile's icon services.";
             lblTitleFieldHint.AutoSize = true;
             lblTitleFieldHint.MaximumSize = new Size(600, 0);
             lblTitleFieldHint.ForeColor = SystemColors.GrayText;

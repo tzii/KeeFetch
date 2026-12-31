@@ -170,9 +170,16 @@ namespace KeeFetch
             };
         }
 
+        // Keep strict results separate from legacy and unscoped positive hits.
+        // In-flight requests and negative entries already include the fingerprint.
+        private string PositiveCacheKey(string cacheKey)
+        {
+            return policy.StrictSameOrigin ? policyFingerprint + "|" + cacheKey : cacheKey;
+        }
+
         private CachedIconEntry GetCachedEntryForPolicy(string cacheKey)
         {
-            var entry = GetCachedEntry(cacheKey);
+            var entry = GetCachedEntry(PositiveCacheKey(cacheKey));
             if (entry == null)
                 return null;
             if (entry.PolicyFingerprint != null &&
@@ -204,6 +211,9 @@ namespace KeeFetch
             InFlightDownloads.Clear();
         }
 
+        internal const string ScopedIpv6Diagnostic =
+            "Scoped IPv6 address blocked by policy. Use a host name for this site.";
+
         public async Task<FaviconResult> DownloadAsync(string url, CancellationToken token = default(CancellationToken))
         {
             token.ThrowIfCancellationRequested();
@@ -214,6 +224,13 @@ namespace KeeFetch
 
             if (AndroidAppMapper.IsAndroidUrl(url))
             {
+                if (policy.StrictSameOrigin)
+                    return new FaviconResult
+                    {
+                        Status = FaviconStatus.BlockedByPolicy,
+                        DiagnosticsSummary = "Android lookup blocked by policy. A web address is required."
+                    };
+
                 var androidResult = await DownloadAndroidWithCoalescingAsync(url, maxSize, timeoutMs,
                     stopwatch, token).ConfigureAwait(false);
                 androidResult.ElapsedMilliseconds = stopwatch.ElapsedMilliseconds;
@@ -230,8 +247,15 @@ namespace KeeFetch
                 };
             }
 
-            string host = normalizedUri.Host;
             string cacheKey = Util.GetNormalizedOriginKey(normalizedUri);
+            if (cacheKey == null)
+                return new FaviconResult
+                {
+                    Status = FaviconStatus.BlockedByPolicy,
+                    DiagnosticsSummary = ScopedIpv6Diagnostic
+                };
+
+            string host = normalizedUri.Host;
             bool isPrivate = Util.IsPrivateHost(host);
 
             var cached = GetCachedEntryForPolicy(cacheKey);
@@ -318,17 +342,26 @@ namespace KeeFetch
             {
                 OriginalUrl = originalUrl,
                 TargetHost = host,
-                TargetOrigin = normalizedUri.GetLeftPart(UriPartial.Authority),
+                TargetOrigin = policy.StrictSameOrigin
+                    ? normalizedUri.GetComponents(UriComponents.SchemeAndServer, UriFormat.UriEscaped)
+                    : normalizedUri.GetLeftPart(UriPartial.Authority),
                 CacheKey = cacheKey,
                 MaxIconSize = maxSize,
                 TimeoutMs = timeoutMs,
-                AllowPrivateResponse = isPrivate
+                AllowPrivateResponse = isPrivate,
+                OriginPolicy = policy.StrictSameOrigin ? new SameOriginPolicy(normalizedUri) : null
             };
 
             var collection = await CollectCandidatesAsync(request, isPrivate, token).ConfigureAwait(false);
             var selection = selector.Select(collection.Candidates, collection.AttemptedProviders,
                 policy.AllowSyntheticFallbacks);
+            bool blocked = request.OriginPolicy != null && request.OriginPolicy.Blocked;
+            if (blocked)
+                selection.DiagnosticsSummary = "Cross-origin request blocked by policy. " +
+                    selection.DiagnosticsSummary;
             var result = BuildResultFromSelection(selection, host, cacheKey, maxSize);
+            if (blocked && result.Status == FaviconStatus.NotFound)
+                result.Status = FaviconStatus.BlockedByPolicy;
             result.ProviderMetrics = collection.ProviderMetrics;
             if (collection.CumulativeBudgetExhausted)
             {
@@ -957,7 +990,8 @@ namespace KeeFetch
                 TargetPackageName = source.TargetPackageName,
                 MaxIconSize = source.MaxIconSize,
                 TimeoutMs = timeoutMs,
-                AllowPrivateResponse = source.AllowPrivateResponse
+                AllowPrivateResponse = source.AllowPrivateResponse,
+                OriginPolicy = source.OriginPolicy
             };
         }
 
@@ -1014,7 +1048,7 @@ namespace KeeFetch
 
             if (!string.IsNullOrWhiteSpace(cacheKey))
             {
-                CacheIcon(cacheKey, resized, result.Provider, result.SelectedTier,
+                CacheIcon(PositiveCacheKey(cacheKey), resized, result.Provider, result.SelectedTier,
                     result.WasSyntheticFallback, result.DiagnosticsSummary, policyFingerprint);
             }
 
@@ -1200,7 +1234,8 @@ namespace KeeFetch
     internal enum FaviconStatus
     {
         Success,
-        NotFound
+        NotFound,
+        BlockedByPolicy
     }
 
     internal sealed class FaviconResult

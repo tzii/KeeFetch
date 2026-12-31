@@ -391,6 +391,7 @@ namespace KeeFetch.Tests
             db.RootGroup.Entries.Remove(entries[0]);
             AddEntry("shared.example/other").CustomIconUuid = id;
             Assert.AreEqual(1, result.Changes.Undo(db));
+            Assert.AreEqual(1, result.Changes.SkippedEntries);
             Assert.IsTrue(entries[0].CustomIconUuid.Equals(id));
             Assert.AreEqual(1u, entries[0].History.UCount);
             Assert.AreEqual(1, db.CustomIcons.Count);
@@ -574,6 +575,7 @@ namespace KeeFetch.Tests
             if (missing) db.CustomIcons.RemoveAt(0);
             else db.CustomIcons[0] = Replacement(id);
             Assert.AreEqual(0, result.Changes.Undo(db));
+            Assert.AreEqual(2, result.Changes.SkippedIcons);
             Assert.IsTrue(entries.All(e => e.CustomIconUuid.Equals(added) && e.History.UCount == 1));
             Assert.IsTrue(db.GetCustomIconIndex(added) >= 0);
         }
@@ -593,6 +595,108 @@ namespace KeeFetch.Tests
             Assert.AreEqual(1, result.UpdatedCount);
             Assert.AreEqual(1, result.SkippedCount);
             Assert.AreEqual(0u, entries[1].History.UCount);
+        }
+
+        [TestMethod]
+        public async Task UndoAcceptsAnEquivalentPreviousIconAfterKeePassSynchronization()
+        {
+            var previous = Replacement(new PwUuid(true));
+            previous.Name = "Original";
+            db.CustomIcons.Add(previous);
+            entries[0].CustomIconUuid = previous.Uuid;
+            var result = await Run(rows => true);
+            var peer = new PwDatabase();
+            peer.New(new IOConnectionInfo(), new CompositeKey());
+            peer.CustomIcons.Add(new PwCustomIcon(previous.Uuid, previous.ImageDataPng)
+            {
+                Name = previous.Name,
+                LastModificationTime = DateTime.UtcNow.AddMinutes(1)
+            });
+            db.MergeIn(peer, PwMergeMethod.Synchronize);
+            Assert.AreNotSame(previous, db.CustomIcons[db.GetCustomIconIndex(previous.Uuid)]);
+            Assert.AreEqual(2, result.Changes.Undo(db));
+            Assert.IsTrue(entries[0].CustomIconUuid.Equals(previous.Uuid));
+            Assert.IsTrue(entries[1].CustomIconUuid.Equals(PwUuid.Zero));
+            Assert.IsTrue(entries.All(e => e.History.UCount == 0));
+        }
+
+        [TestMethod]
+        public async Task UndoLeavesUnrelatedMissingIconReferencesAlone()
+        {
+            var other = AddEntry("shared.example/other");
+            var missing = new PwUuid(true);
+            other.CustomIconUuid = missing;
+            other.CreateBackup(db);
+            db.RootGroup.CustomIconUuid = missing;
+            var result = await Run(rows => true);
+            db.UINeedsIconUpdate = db.Modified = false;
+            Assert.AreEqual(2, result.Changes.Undo(db));
+            Assert.AreEqual(0, db.CustomIcons.Count);
+            Assert.IsTrue(other.CustomIconUuid.Equals(missing));
+            Assert.IsTrue(other.History.GetAt(0).CustomIconUuid.Equals(missing));
+            Assert.IsTrue(db.RootGroup.CustomIconUuid.Equals(missing));
+            Assert.IsTrue(db.UINeedsIconUpdate && db.Modified);
+        }
+
+        [TestMethod]
+        [DataRow("missing")]
+        [DataRow("ambiguous")]
+        [DataRow("changed")]
+        [DataRow("changed-immediate")]
+        [DataRow("removed")]
+        public async Task OriginalImageMustBeUniqueAndUnchangedAtWriteTime(string scenario)
+        {
+            var id = new PwUuid(true);
+            foreach (var entry in entries) entry.CustomIconUuid = id;
+            if (scenario != "missing") db.CustomIcons.Add(Replacement(id));
+            if (scenario == "ambiguous") db.CustomIcons.Add(Replacement(id));
+            config.ReviewFirst = scenario != "changed-immediate";
+            if (!config.ReviewFirst)
+                progress.OnStart = () => db.CustomIcons[0] = new PwCustomIcon(id, png);
+
+            var result = await Run(rows =>
+            {
+                if (scenario == "changed") db.CustomIcons[0] = new PwCustomIcon(id, png);
+                if (scenario == "removed") db.CustomIcons.Clear();
+                if (scenario == "ambiguous") db.CustomIcons.RemoveAt(1);
+                return true;
+            });
+            Assert.AreEqual(2, result.SkippedCount);
+            Assert.IsFalse(result.Changes.HasChanges);
+            Assert.IsTrue(entries.All(e => e.CustomIconUuid.Equals(id) && e.History.UCount == 0));
+        }
+
+        [TestMethod]
+        public async Task ReplacingTheOriginalBetweenWritesSkipsTheSecondEntry()
+        {
+            var id = new PwUuid(true);
+            db.CustomIcons.Add(Replacement(id));
+            entries[1].CustomIconUuid = id;
+            var dialog = new FaviconDialog(null, config, entries, false);
+            var result = await dialog.RunBatchAsync(() =>
+            {
+                if (entries[0].History.UCount != 0) db.CustomIcons[0] = new PwCustomIcon(id, png);
+                return current;
+            }, () => progress, rows => true);
+            Assert.AreEqual(1, result.UpdatedCount);
+            Assert.AreEqual(1, result.SkippedCount);
+            Assert.IsTrue(entries[1].CustomIconUuid.Equals(id));
+            Assert.AreEqual(0u, entries[1].History.UCount);
+        }
+
+        [TestMethod]
+        [DataRow(true)]
+        [DataRow(false)]
+        public async Task UndoKeepsRenamedOrClonedAdditions(bool rename)
+        {
+            var result = await Run(rows => true);
+            var added = db.CustomIcons.Single();
+            if (rename) added.Name = "User name";
+            else db.CustomIcons[0] = new PwCustomIcon(added.Uuid, added.ImageDataPng) { Name = added.Name };
+            var kept = db.CustomIcons.Single();
+            Assert.AreEqual(2, result.Changes.Undo(db));
+            Assert.AreSame(kept, db.CustomIcons.Single());
+            Assert.AreEqual(0u, db.DeletedObjects.UCount);
         }
 
         private sealed class CountRequests : HttpMessageHandler

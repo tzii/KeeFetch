@@ -671,7 +671,9 @@ namespace KeeFetch.Tests
             Assert.AreEqual(200, restored);
             Assert.AreEqual(1, db.CustomIcons.Count, "Only the icon still used by an unrelated entry may remain.");
             Assert.AreEqual(0, db.GetCustomIconIndex(keptIconUuid));
-            Assert.AreEqual(0u, db.DeletedObjects.UCount, "Undone icons must not leave deletion records.");
+            Assert.AreEqual(99u, db.DeletedObjects.UCount);
+            Assert.AreEqual(99, db.DeletedObjects.Select(item => item.Uuid).Distinct().Count());
+            Assert.IsFalse(db.DeletedObjects.Any(item => item.Uuid.Equals(keptIconUuid)));
         }
 
         [TestMethod]

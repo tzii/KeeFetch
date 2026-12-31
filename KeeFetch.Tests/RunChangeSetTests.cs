@@ -1,4 +1,5 @@
 using System;
+using System.IO;
 using System.Linq;
 using System.Net.Http;
 using System.Reflection;
@@ -89,23 +90,72 @@ namespace KeeFetch.Tests
         }
 
         [TestMethod]
-        public void Undo_LeavesNoDeletionRecordForTheIconsItRemoves()
+        public void Undo_RecordsOnlyItsRemovalAndPreservesEarlierDeletions()
         {
             PwDatabase db = NewDatabase();
             PwEntry entry = AddEntry(db, "GitHub");
             FaviconDialog dialog = NewDialog(entry, false);
             ApplyIcon(dialog, db, entry, IconPng);
+            var addedId = entry.CustomIconUuid;
             var earlierDeletion = new PwDeletedObject(new PwUuid(true), DateTime.UtcNow);
             db.DeletedObjects.Add(earlierDeletion);
 
             GetChangeSet(dialog).Undo(db);
 
-            // Icon ids are content hashes, so a later run that downloads the
-            // same image recreates the same id. A deletion record would make
-            // the next synchronization strip that icon again.
             Assert.AreEqual(0, db.CustomIcons.Count);
-            Assert.AreEqual(1u, db.DeletedObjects.UCount, "Only unrelated deletion records stay.");
+            Assert.AreEqual(2u, db.DeletedObjects.UCount);
             Assert.AreSame(earlierDeletion, db.DeletedObjects.GetAt(0));
+            Assert.IsTrue(db.DeletedObjects.GetAt(1).Uuid.Equals(addedId));
+        }
+
+        private static PwDatabase RoundTrip(PwDatabase db)
+        {
+            using (var buffer = new MemoryStream())
+            {
+                new KdbxFile(db).Save(buffer, null, KdbxFormat.Default, null);
+                var copy = NewDatabase();
+                using (var input = new MemoryStream(buffer.ToArray()))
+                    new KdbxFile(copy).Load(input, KdbxFormat.Default, null);
+                return copy;
+            }
+        }
+
+        [TestMethod]
+        public void Undo_RemovalSurvivesSavingAndSynchronizingWithAnEarlierCopy()
+        {
+            var db = NewDatabase();
+            var entry = AddEntry(db, "Test");
+            var dialog = NewDialog(entry, false);
+            ApplyIcon(dialog, db, entry, IconPng);
+            var id = entry.CustomIconUuid;
+            var beforeUndo = RoundTrip(db);
+            Assert.IsTrue(beforeUndo.GetCustomIconIndex(id) >= 0);
+            Assert.AreEqual(1, GetChangeSet(dialog).Undo(db));
+            var afterUndo = RoundTrip(db);
+            Assert.AreEqual(-1, afterUndo.GetCustomIconIndex(id));
+            beforeUndo.MergeIn(afterUndo, PwMergeMethod.Synchronize);
+            Assert.AreEqual(-1, beforeUndo.GetCustomIconIndex(id));
+            Assert.IsTrue(beforeUndo.DeletedObjects.Any(d => d.Uuid.Equals(id)));
+        }
+
+        [TestMethod]
+        public void RedownloadedIcon_WinsAfterSavingToSecondPrecision()
+        {
+            var db = NewDatabase();
+            var entry = AddEntry(db, "Test");
+            var id = new PwUuid(Util.HashData(IconPng));
+            // Model a deletion just received from a peer with a slightly faster clock.
+            var deleted = new PwDeletedObject(id, DateTime.UtcNow.AddSeconds(1));
+            db.DeletedObjects.Add(deleted);
+            var peer = RoundTrip(db);
+            var dialog = NewDialog(entry, false);
+            ApplyIcon(dialog, db, entry, IconPng);
+            var saved = RoundTrip(db);
+            saved.MergeIn(peer, PwMergeMethod.Synchronize);
+            Assert.IsTrue(saved.GetCustomIconIndex(id) >= 0);
+            Assert.AreEqual(1, GetChangeSet(dialog).Undo(db));
+            saved.MergeIn(RoundTrip(db), PwMergeMethod.Synchronize);
+            Assert.AreEqual(-1, saved.GetCustomIconIndex(id));
         }
 
         [TestMethod]

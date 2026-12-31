@@ -239,6 +239,7 @@ namespace KeeFetch
                 return;
             }
 
+            bool includeRecycled = IsInGroup(group, selected.RecycleBinUuid);
             PwEntry[] entries = CollectEntries(selected, group);
             if (entries.Length == 0)
             {
@@ -254,7 +255,7 @@ namespace KeeFetch
             string scope = string.Format("in '{0}' and its subgroups", group.Name);
             if (!ConfirmBulkRun(entries, skipExisting, scope)) return;
 
-            await RunDownloadAsync(selected, root, entries, skipExisting);
+            await RunDownloadAsync(selected, root, entries, skipExisting, group, includeRecycled);
         }
 
         private async void OnDownloadAllEntries(object sender, EventArgs e)
@@ -275,7 +276,7 @@ namespace KeeFetch
             bool skipExisting = Config.SkipExistingIcons;
             if (!ConfirmBulkRun(entries, skipExisting, "in this database")) return;
 
-            await RunDownloadAsync(selected, root, entries, skipExisting);
+            await RunDownloadAsync(selected, root, entries, skipExisting, root);
         }
 
         /// <summary>
@@ -297,6 +298,16 @@ namespace KeeFetch
             }
 
             return entries.ToArray();
+        }
+
+        internal static PwEntry[] RecheckBulkEntries(PwDatabase db, PwGroup group, PwEntry[] selected,
+            bool includeRecycled)
+        {
+            // Never expand a confirmed selection. Even the chosen group can have moved
+            // into the bin while KeePass was displaying the confirmation.
+            var members = new HashSet<PwEntry>(group.GetEntries(true));
+            return selected.Where(entry => members.Contains(entry) &&
+                (includeRecycled || !IsInGroup(entry.ParentGroup, db.RecycleBinUuid))).ToArray();
         }
 
         internal static bool IsInGroup(PwGroup group, PwUuid ancestorUuid)
@@ -425,7 +436,7 @@ namespace KeeFetch
         }
 
         private async Task RunDownloadAsync(PwDatabase selected, PwGroup root, PwEntry[] entries,
-            bool skipExistingCustomIcons)
+            bool skipExistingCustomIcons, PwGroup bulkGroup = null, bool includeRecycled = false)
         {
             if (!EnsureFirstRunDisclosure())
                 return;
@@ -435,6 +446,16 @@ namespace KeeFetch
             {
                 MessageService.ShowWarning("The selected database is no longer active.");
                 return;
+            }
+
+            if (bulkGroup != null)
+            {
+                entries = RecheckBulkEntries(selected, bulkGroup, entries, includeRecycled);
+                if (entries.Length == 0)
+                {
+                    MessageService.ShowInfo("None of the confirmed entries remain in the selected group.");
+                    return;
+                }
             }
 
             if (System.Threading.Interlocked.CompareExchange(ref activeDownloadJob, 1, 0) != 0)
@@ -533,7 +554,7 @@ namespace KeeFetch
 
         private void UndoRun(params BatchRunResult[] results)
         {
-            int restored = 0;
+            int restored = 0, skippedEntries = 0, skippedIcons = 0;
             var touched = new List<PwDatabase>();
             foreach (BatchRunResult result in results)
             {
@@ -547,6 +568,8 @@ namespace KeeFetch
                 }
 
                 restored += result.Changes.Undo(db);
+                skippedEntries += result.Changes.SkippedEntries;
+                skippedIcons += result.Changes.SkippedIcons;
                 if (!touched.Contains(db))
                     touched.Add(db);
             }
@@ -554,8 +577,27 @@ namespace KeeFetch
             foreach (PwDatabase db in touched)
                 RefreshAfterUndo(db);
 
-            SetStatus(string.Format("KeeFetch restored the previous icon of {0} {1}.",
-                restored, Plural(restored, "entry", "entries")));
+            string message = UndoMessage(restored, skippedEntries, skippedIcons);
+            if (skippedEntries + skippedIcons > 0) MessageService.ShowWarning(message);
+            else SetStatus(message);
+        }
+
+        internal static string UndoMessage(int restored, int skippedEntries, int skippedIcons)
+        {
+            if (skippedEntries + skippedIcons == 0)
+                return string.Format("KeeFetch restored the previous icon of {0} {1}.",
+                    restored, Plural(restored, "entry", "entries"));
+
+            var lines = new List<string>();
+            lines.Add(string.Format("KeeFetch restored {0} of {1} previous icons.",
+                restored, restored + skippedEntries + skippedIcons));
+            if (skippedEntries > 0)
+                lines.Add(string.Format("Skipped {0} {1} because the entry was removed or its icon selection changed.",
+                    skippedEntries, Plural(skippedEntries, "entry", "entries")));
+            if (skippedIcons > 0)
+                lines.Add(string.Format("Skipped {0} {1} because a custom icon was missing, changed or had a duplicate ID.",
+                    skippedIcons, Plural(skippedIcons, "entry", "entries")));
+            return string.Join(Environment.NewLine, lines.ToArray());
         }
 
         private void RefreshAfterUndo(PwDatabase db)

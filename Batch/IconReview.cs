@@ -31,8 +31,19 @@ namespace KeeFetch.Batch
                     if (entry.ParentGroup == group) positions[entry] = i;
                 }
             }
-            items = entries.Select(entry => entry == null || !positions.ContainsKey(entry)
-                ? null : new Item(entry, db, positions[entry])).ToArray();
+            var icons = RunChangeSet.IndexIcons(db);
+            var fingerprints = new Dictionary<PwUuid, byte[]>();
+            items = entries.Select(entry =>
+            {
+                if (entry == null || !positions.ContainsKey(entry)) return null;
+                PwUuid id = entry.CustomIconUuid;
+                PwCustomIcon icon;
+                byte[] fingerprint;
+                if (!fingerprints.TryGetValue(id, out fingerprint) &&
+                    icons.TryGetValue(id, out icon) && icon != null)
+                    fingerprints[id] = fingerprint = Util.HashData(icon.ImageDataPng);
+                return new Item(entry, db, positions[entry], fingerprint);
+            }).ToArray();
         }
 
         /// <summary>Use the captured address on the worker, even during a transient edit.</summary>
@@ -50,10 +61,11 @@ namespace KeeFetch.Batch
         /// <summary>Build rows in original order and withhold stale and unchanged entries.</summary>
         internal IList<Item> Prepare(IEnumerable<FaviconDialog.PendingIconUpdate> pending)
         {
+            var icons = RunChangeSet.IndexIcons(database);
             foreach (var update in pending)
             {
                 Item item = items[update.EntryIndex];
-                if (item != null && item.IsCurrent(root, database) &&
+                if (item != null && item.IsCurrent(root, database) && item.MatchesOriginal(icons) &&
                     !update.Entry.CustomIconUuid.Equals(new PwUuid(update.IconHash)))
                     item.Proposal = update;
             }
@@ -94,6 +106,7 @@ namespace KeeFetch.Batch
             private readonly string url;
             private readonly string resolvedUrl;
             private readonly PwUuid customIcon;
+            private readonly byte[] originalFingerprint;
             private readonly PwIcon icon;
 
             internal FaviconDialog.PendingIconUpdate Proposal { get; set; }
@@ -102,7 +115,7 @@ namespace KeeFetch.Batch
             internal bool Approved { get; set; }
             internal int AffectedCount { get; set; }
 
-            internal Item(PwEntry entry, PwDatabase db, uint position)
+            internal Item(PwEntry entry, PwDatabase db, uint position, byte[] fingerprint)
             {
                 this.entry = entry;
                 this.position = position;
@@ -114,8 +127,17 @@ namespace KeeFetch.Batch
                 if (url.Contains("{REF:"))
                     resolvedUrl = Util.ResolveEntryUrl(entry, db);
                 customIcon = entry.CustomIconUuid;
+                originalFingerprint = fingerprint;
                 icon = entry.IconId;
                 Approved = true;
+            }
+
+            internal bool MatchesOriginal(Dictionary<PwUuid, PwCustomIcon> icons)
+            {
+                PwCustomIcon current;
+                return !HasCustomIcon || (originalFingerprint != null &&
+                    icons.TryGetValue(customIcon, out current) && current != null &&
+                    originalFingerprint.SequenceEqual(Util.HashData(current.ImageDataPng)));
             }
 
             // Removal can leave ParentGroup set. Verify the actual links all the way

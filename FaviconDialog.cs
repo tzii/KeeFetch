@@ -66,13 +66,18 @@ namespace KeeFetch
         // Cached reflection metadata for optional KeePass 2.48+ PwCustomIcon properties.
         private static readonly PropertyInfo CustomIconNameProperty =
             typeof(PwCustomIcon).GetProperty("Name");
+        internal static string ReadIconName(PwCustomIcon icon)
+        {
+            return CustomIconNameProperty == null ? null : (string)CustomIconNameProperty.GetValue(icon);
+        }
+
         private static readonly PropertyInfo CustomIconModifiedProperty =
             typeof(PwCustomIcon).GetProperty("LastModificationTime");
 
         // Run-scoped O(1) lookup of existing database custom icon UUIDs.
-        private PwDatabase knownIconDb;
+        private List<PwCustomIcon> knownIconList;
+        private List<PwCustomIcon>.Enumerator iconListVersion;
         private Dictionary<PwUuid, PwCustomIcon> knownIcons;
-        private int knownIconListCount = -1;
 
         public FaviconDialog(IPluginHost host, Configuration config, PwEntry[] entries)
             : this(host, config, entries, config != null && config.SkipExistingIcons)
@@ -280,9 +285,8 @@ namespace KeeFetch
             changeSet = new RunChangeSet();
             diagnosticsLogByEntry = new string[totalCount];
             diagnosticsCsvByEntry = new string[totalCount];
-            knownIconDb = null;
+            knownIconList = null;
             knownIcons = null;
-            knownIconListCount = -1;
             lock (errorLogLock) { errorLog.Clear(); }
         }
 
@@ -615,7 +619,7 @@ namespace KeeFetch
                             TrySetOutcome(pending.EntryIndex, pending.Outcome(BatchEntryStatus.Updated, pending.Diagnostic));
                         else
                             TrySetOutcome(pending.EntryIndex, pending.Outcome(BatchEntryStatus.Skipped,
-                                "An existing custom icon is ambiguous or has different image data."));
+                                "An existing custom icon is missing, ambiguous or has different image data."));
                     }
                 }
                 catch (Exception ex)
@@ -632,12 +636,11 @@ namespace KeeFetch
             EnsureKnownIconsSynced(db);
             PwEntry entry = pending.Entry;
             PwUuid previousIconUuid = entry.CustomIconUuid;
-            PwCustomIcon previous;
-            if (!previousIconUuid.Equals(PwUuid.Zero) &&
-                knownIcons.TryGetValue(previousIconUuid, out previous))
+            if (!previousIconUuid.Equals(PwUuid.Zero))
             {
-                if (previous == null) return false;
-                changeSet.RememberIcon(previous);
+                if (snapshots == null || !snapshots.Snapshot(pending.EntryIndex).MatchesOriginal(knownIcons))
+                    return false;
+                changeSet.RememberIcon(knownIcons[previousIconUuid]);
             }
 
             PwCustomIcon existing;
@@ -672,11 +675,12 @@ namespace KeeFetch
                 // KeePass 2.48+ synchronizes icons by modification time. Without
                 // one, an older deletion record for the same image (icon ids are
                 // content hashes) would remove the new icon at the next sync.
+                DateTime modified = changeSet.NewIconTime(db, iconUuid);
                 if (CustomIconModifiedProperty != null && CustomIconModifiedProperty.CanWrite)
                 {
                     try
                     {
-                        CustomIconModifiedProperty.SetValue(newIcon, (DateTime?)DateTime.UtcNow);
+                        CustomIconModifiedProperty.SetValue(newIcon, (DateTime?)modified);
                     }
                     catch (Exception ex)
                     {
@@ -686,9 +690,9 @@ namespace KeeFetch
 
                 db.CustomIcons.Add(newIcon);
                 knownIcons.Add(iconUuid, newIcon);
-                knownIconListCount = db.CustomIcons.Count;
+                iconListVersion = db.CustomIcons.GetEnumerator();
                 changeSet.MarkModified(db);
-                changeSet.RecordAddedIcon(iconUuid);
+                changeSet.RecordAddedIcon(newIcon, modified);
                 dbModified = true;
             }
 
@@ -1032,17 +1036,21 @@ namespace KeeFetch
 
         private void EnsureKnownIconsSynced(PwDatabase db)
         {
-            int count = db.CustomIcons.Count;
-            if (knownIconDb == db && knownIcons != null &&
-                knownIconListCount == count &&
-                (count == 0 || knownIcons.ContainsKey(db.CustomIcons[count - 1].Uuid)))
+            if (knownIcons != null && knownIconList == db.CustomIcons)
             {
-                return;
+                // List<T> invalidates its enumerators even for same-count replacements.
+                // This detects external edits between writes without rescanning per entry.
+                try
+                {
+                    if (!iconListVersion.MoveNext()) iconListVersion = knownIconList.GetEnumerator();
+                    return;
+                }
+                catch (InvalidOperationException) { } // The list changed. Rebuild below.
             }
 
-            knownIconDb = db;
+            knownIconList = db.CustomIcons;
             knownIcons = RunChangeSet.IndexIcons(db);
-            knownIconListCount = count;
+            iconListVersion = knownIconList.GetEnumerator();
         }
 
         private sealed class EntryWorkItem

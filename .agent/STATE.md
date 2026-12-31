@@ -1,14 +1,14 @@
 # KeeFetch current state
 
-Status:  WORKING
+Status:  REVIEW
 Agent:   tzii
 
-Focus:   Restrict Direct Site requests to the entry URL origin when enabled.
-Next:    Check the pull request gates for strict same-origin mode.
-Pointer: feat/strict-same-origin
+Focus:   Validate the download safeguards in KeePass.
+Next:    Exercise the DLL and PLGX separately with a disposable database before the merge decision.
+Pointer: https://github.com/tzii/KeeFetch/pull/37
 As-of:   2026-12-31 · based on master 1d3c475
 
 Notes:
-- Based on the target and redirect changes in #34 and the review workflow in #35.
-- The Overview override leaves the selected profile intact. The policy compares URLs only.
-- Before release, try the DLL and PLGX separately with a disposable vault and an internal sign-in redirect.
+- PR #36 guards reviewed icon writes, Undo and save after #35. Check cancellation, lock and switching databases.
+- PR #37 adds the optional Strict same-origin override on top of #34 and #35. Check a sign-in redirect and returning to the saved profile.
+- These branches were tested separately. The origin restriction applies to URLs only.

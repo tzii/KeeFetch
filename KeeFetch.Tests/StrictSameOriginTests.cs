@@ -367,6 +367,115 @@ namespace KeeFetch.Tests
             Assert.IsTrue(handler.Requests.Count > before);
         }
 
+        [TestMethod]
+        [DataRow("http://[fe80::1%12]/")]
+        [DataRow("http://[fe80::1%2512]/")]
+        [DataRow("http://[fe80::1%eth0]/")]
+        public async Task ScopedIpv6CannotReuseAnUnscopedPositiveCacheEntry(string scoped)
+        {
+            var handler = new IconHandler();
+            SharedHttp.ReplaceClientForTests(new HttpClient(handler));
+            var downloader = new FaviconDownloader(config);
+            var unscoped = await downloader.DownloadAsync("http://[fe80::1]/");
+            Assert.AreEqual(FaviconStatus.Success, unscoped.Status);
+            int before = handler.Requests.Count;
+            var result = await downloader.DownloadAsync(scoped);
+            Assert.AreEqual(FaviconStatus.BlockedByPolicy, result.Status);
+            StringAssert.Contains(result.DiagnosticsSummary, "IPv6");
+            Assert.IsNull(result.IconData);
+            Assert.AreEqual(before, handler.Requests.Count);
+            Assert.IsNull(Util.GetNormalizedOriginKey(scoped, true));
+        }
+
+        [TestMethod]
+        [DataRow(true)]
+        [DataRow(false)]
+        public async Task ScopedIpv6IsSkippedBeforeGroupingRegardlessOfEntryOrder(bool scopedFirst)
+        {
+            var handler = new IconHandler();
+            SharedHttp.ReplaceClientForTests(new HttpClient(handler));
+            var db = new PwDatabase();
+            db.New(new IOConnectionInfo(), new CompositeKey());
+            var entries = new[] { "http://[fe80::1]/", "http://[fe80::1%12]/" }.Select(url =>
+            {
+                var entry = new PwEntry(true, true);
+                entry.Strings.Set(PwDefs.UrlField, new ProtectedString(false, url));
+                db.RootGroup.AddEntry(entry, true);
+                return entry;
+            }).ToArray();
+            if (scopedFirst) Array.Reverse(entries);
+            var dialog = new FaviconDialog(null, config, entries, false);
+            var results = await dialog.RunBatchAsync(() => db, () => new Progress(), rows => false);
+            var scoped = results.Outcomes[scopedFirst ? 0 : 1];
+            Assert.AreEqual(BatchEntryStatus.Skipped, scoped.Status);
+            StringAssert.Contains(scoped.Diagnostic, "IPv6");
+            Assert.AreEqual(0u, scoped.Entry.History.UCount);
+            Assert.AreEqual(1, results.UpdatedCount);
+            Assert.AreEqual(1, handler.Requests.Count(uri => uri.AbsolutePath == "/"));
+        }
+
+        [TestMethod]
+        [DataRow(true)]
+        [DataRow(false)]
+        public async Task ScopedIpv6NeverStartsARequestButEscapedPathsAreAllowed(bool strict)
+        {
+            config.StrictSameOrigin = strict;
+            config.FetchProfileId = "privacy";
+            var handler = new IconHandler();
+            SharedHttp.ReplaceClientForTests(new HttpClient(handler));
+            var downloader = new FaviconDownloader(config);
+            var blocked = await downloader.DownloadAsync("http://[fe80::1%12]:8080/");
+            Assert.AreEqual(FaviconStatus.BlockedByPolicy, blocked.Status);
+            Assert.AreEqual(0, handler.Requests.Count);
+            var allowed = await downloader.DownloadAsync("http://[fe80::1]:8080/a%20b");
+            Assert.AreEqual(FaviconStatus.Success, allowed.Status);
+            Assert.IsTrue(handler.Requests.Any(uri => uri.Port == 8080));
+        }
+
+        [TestMethod]
+        public async Task PrivacyRefusesInitialPrivateIconAndManifestFromAPublicSite()
+        {
+            var handler = new IconHandler
+            {
+                Html = "<link rel='icon' href='http://127.0.0.1:8080/private.png'>" +
+                    "<link rel='manifest' href='http://192.168.10.12/private.json'>"
+            };
+            SharedHttp.ReplaceClientForTests(new HttpClient(handler));
+            config.StrictSameOrigin = false;
+            config.FetchProfileId = "privacy";
+            var result = await new FaviconDownloader(config).DownloadAsync("https://public.example/");
+            Assert.AreEqual(FaviconStatus.Success, result.Status);
+            Assert.IsTrue(handler.Requests.Any(uri => uri.AbsolutePath == "/favicon.ico"));
+            Assert.IsTrue(handler.Requests.All(uri => uri.Host == "public.example"),
+                string.Join(", ", handler.Requests.Select(uri => uri.AbsoluteUri)));
+        }
+
+        private sealed class IconHandler : HttpMessageHandler
+        {
+            internal readonly ConcurrentQueue<Uri> Requests = new ConcurrentQueue<Uri>();
+            internal string Html = "<html></html>";
+
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request,
+                CancellationToken token)
+            {
+                Requests.Enqueue(request.RequestUri);
+                var response = new HttpResponseMessage(HttpStatusCode.OK) { RequestMessage = request };
+                if (request.RequestUri.AbsolutePath == "/")
+                    response.Content = new StringContent(Html, Encoding.UTF8, "text/html");
+                else if (request.RequestUri.AbsolutePath == "/favicon.ico")
+                {
+                    response.Content = new ByteArrayContent(Png);
+                    response.Content.Headers.ContentType = new System.Net.Http.Headers.MediaTypeHeaderValue("image/png");
+                }
+                else
+                {
+                    response.StatusCode = HttpStatusCode.NotFound;
+                    response.Content = new ByteArrayContent(new byte[0]);
+                }
+                return Task.FromResult(response);
+            }
+        }
+
         private sealed class Progress : IStatusLogger
         {
             public void StartLogging(string operation, bool writeOperation) { }

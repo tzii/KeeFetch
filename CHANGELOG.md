@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Optional **Strict same-origin mode** in Overview. Limit Direct Site to the web entry's scheme, host and port through discovery, redirects and fallback requests. Turn it off to resume the saved profile.
+- In every profile, Direct Site blocks public pages from requesting private-address icons and manifests. Entries with scoped IPv6 addresses are skipped to avoid losing the interface identifier.
 - Optional **Review first** in Downloads. Compare icons and their sources before applying only checked entries. Cancel discards the proposals. Undo covers the changes you accepted.
 
 ## [1.4.2] - 2026-12-29

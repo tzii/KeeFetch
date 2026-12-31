@@ -457,28 +457,28 @@ namespace KeeFetch
 
             url = Util.ResolveEntryUrl(entry, db);
 
-            if (string.IsNullOrWhiteSpace(url) && downloader.ResolvedPolicy.StrictSameOrigin)
-            {
-                TrySetOutcome(entryIndex, CreateOutcome(entry, url, BatchEntryStatus.Skipped,
-                    null, false, "Title lookup blocked by policy. A web address is required."));
-                return false;
-            }
-
-            if (string.IsNullOrWhiteSpace(url) && config.UseTitleField)
+            if (string.IsNullOrWhiteSpace(url) && config.UseTitleField &&
+                !downloader.ResolvedPolicy.StrictSameOrigin)
             {
                 string title = entry.Strings.ReadSafe(PwDefs.TitleField);
                 url = Util.GuessDomainFromTitle(title);
             }
 
-            if (string.IsNullOrWhiteSpace(url))
+            Uri destination;
+            bool scoped = url != null && url.IndexOf('%') >= 0 &&
+                Util.TryParseHttpUri(url, config.PrefixUrls, out destination) && Util.HasIpv6Scope(destination);
+            if (scoped || string.IsNullOrWhiteSpace(url))
             {
+                bool blocked = scoped || downloader.ResolvedPolicy.StrictSameOrigin;
                 TrySetOutcome(entryIndex, CreateOutcome(
                     entry,
                     url,
-                    BatchEntryStatus.InvalidInput,
+                    blocked ? BatchEntryStatus.Skipped : BatchEntryStatus.InvalidInput,
                     null,
                     false,
-                    "The entry has no web address."));
+                    scoped ? FaviconDownloader.ScopedIpv6Diagnostic :
+                        blocked ? "Title lookup blocked by policy. A web address is required." :
+                        "The entry has no web address."));
                 return false;
             }
 

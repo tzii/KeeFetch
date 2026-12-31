@@ -211,6 +211,9 @@ namespace KeeFetch
             InFlightDownloads.Clear();
         }
 
+        internal const string ScopedIpv6Diagnostic =
+            "Scoped IPv6 address blocked by policy. Use a host name for this site.";
+
         public async Task<FaviconResult> DownloadAsync(string url, CancellationToken token = default(CancellationToken))
         {
             token.ThrowIfCancellationRequested();
@@ -244,8 +247,15 @@ namespace KeeFetch
                 };
             }
 
-            string host = normalizedUri.Host;
             string cacheKey = Util.GetNormalizedOriginKey(normalizedUri);
+            if (cacheKey == null)
+                return new FaviconResult
+                {
+                    Status = FaviconStatus.BlockedByPolicy,
+                    DiagnosticsSummary = ScopedIpv6Diagnostic
+                };
+
+            string host = normalizedUri.Host;
             bool isPrivate = Util.IsPrivateHost(host);
 
             var cached = GetCachedEntryForPolicy(cacheKey);

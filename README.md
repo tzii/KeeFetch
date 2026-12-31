@@ -93,7 +93,9 @@ The profiles come from a [study of 19 provider configurations](docs/benchmarks/v
 
 Strict mode skips title guesses, Android app lookups, icon services and generated icons. After a blocked redirect, KeeFetch can still try `/favicon.ico` on the original site. If no usable icon remains, the results show **blocked by policy**. This rule compares URLs only. DNS, proxies and network routes remain under the control of your system.
 
-Recognized private hosts are excluded from resolver lookups, and resolver redirects to recognized private hosts are refused before contact. This uses a lexical classifier: it does not detect every internal DNS name or validate DNS answers. Direct Site can contact private hosts.
+**All profiles** keep recognized private hosts out of resolver lookups and block resolver redirects to those hosts. Direct Site can fetch an internal entry's icons. For a public entry, it refuses links and redirects to recognized private hosts before the first request to that host, including site-linked icons and manifests. This check uses the host name or IP literal. It cannot detect every internal DNS name or validate DNS answers.
+
+KeeFetch skips entries with a scoped IPv6 literal such as `http://[fe80::1%12]/` before grouping them or looking in the cache. The URL handling in .NET Framework can drop the interface identifier. Use a host name for that site.
 
 Guessing a web address from an entry's title is off by default. When you turn it on, a guessed domain such as `mybank.com` is sent to the profile's services like any other address.
 

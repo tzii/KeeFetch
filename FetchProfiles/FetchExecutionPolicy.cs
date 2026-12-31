@@ -103,6 +103,9 @@ namespace KeeFetch.FetchProfiles
         /// </summary>
         public bool AllowAndroidStoreLookup { get; private set; }
 
+        /// <summary>Direct Site is constrained to the original web origin on every hop.</summary>
+        public bool StrictSameOrigin { get; private set; }
+
         /// <summary>
         /// Canonical, versioned textual form of every effective field. Two
         /// configurations produce the same string if and only if they execute
@@ -119,6 +122,8 @@ namespace KeeFetch.FetchProfiles
             sb.Append("|synthetic=").Append(AllowSyntheticFallbacks ? "1" : "0");
             sb.Append("|stopAfterStrongResolved=").Append(StopAfterStrongResolved ? "1" : "0");
             sb.Append("|androidStore=").Append(AllowAndroidStoreLookup ? "1" : "0");
+            // Preserve all existing catalog and benchmark fingerprints when off.
+            if (StrictSameOrigin) sb.Append("|strictSameOrigin=1");
             return sb.ToString();
         }
 
@@ -171,6 +176,16 @@ namespace KeeFetch.FetchProfiles
                     false,
                     false,
                     true);
+            }
+
+            if (config.StrictSameOrigin)
+            {
+                // Inherit only the Privacy time budgets. The saved profile,
+                // custom providers and Android overrides cannot expand this chain.
+                var privacy = FetchProfileCatalog.GetRequiredProfile("privacy");
+                return new FetchExecutionPolicy(new[] { "direct-site" }, privacy.PrimaryTimeoutMs,
+                    privacy.FallbackTimeoutMs, privacy.CumulativeTimeoutMs, false, true, false)
+                    { StrictSameOrigin = true };
             }
 
             string profileId = config.FetchProfileId;

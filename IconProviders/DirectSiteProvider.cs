@@ -112,7 +112,6 @@ namespace KeeFetch.IconProviders
 
             token.ThrowIfCancellationRequested();
 
-            bool allowPrivateResponse = request.AllowPrivateResponse;
             string origin = !string.IsNullOrWhiteSpace(request.TargetOrigin)
                 ? request.TargetOrigin
                 : "https://" + request.TargetHost;
@@ -122,7 +121,7 @@ namespace KeeFetch.IconProviders
 
             int htmlTimeout = Math.Min(3000, Math.Max(1000, request.TimeoutMs));
             var htmlResult = await DownloadDataAsync(origin, htmlTimeout, MaxHtmlBytes,
-                allowPrivateResponse, token).ConfigureAwait(false);
+                request, token).ConfigureAwait(false);
 
             // Only short-circuit well-known probes when the initial origin itself
             // could not be reached before ANY HTTP response headers arrived (e.g.
@@ -140,10 +139,10 @@ namespace KeeFetch.IconProviders
                     ? htmlResult.ResponseUri.AbsoluteUri
                     : origin;
 
-                var htmlIconLinks = ParseIconLinks(html, resolvedBase);
+                var htmlIconLinks = ParseIconLinks(html, resolvedBase, request.OriginPolicy);
                 discoveredLinks.AddRange(htmlIconLinks);
 
-                var manifestLinks = ParseManifestLinks(html, resolvedBase);
+                var manifestLinks = ParseManifestLinks(html, resolvedBase, request.OriginPolicy);
                 if (manifestLinks.Count > 0)
                 {
                     // If the HTML already advertises a strong raster icon, try those
@@ -156,7 +155,7 @@ namespace KeeFetch.IconProviders
                     else
                     {
                         await AddManifestIconsAsync(manifestLinks, discoveredLinks,
-                            request.TimeoutMs, allowPrivateResponse, token).ConfigureAwait(false);
+                            request, token).ConfigureAwait(false);
                     }
                 }
             }
@@ -164,15 +163,15 @@ namespace KeeFetch.IconProviders
             discoveredLinks = PrepareCandidateLinks(discoveredLinks);
 
             int candidateTimeout = Math.Min(2200, Math.Max(1000, request.TimeoutMs));
-            results.AddRange(await DownloadCandidatesAsync(request.TargetHost, discoveredLinks,
-                candidateTimeout, allowPrivateResponse, request.MaxIconSize, token).ConfigureAwait(false));
+            results.AddRange(await DownloadCandidatesAsync(request, discoveredLinks,
+                candidateTimeout, token).ConfigureAwait(false));
 
             if (deferredManifestLinks != null && deferredManifestLinks.Count > 0 &&
                 !HasStrongCanonicalCandidate(results, request.MaxIconSize))
             {
                 var manifestCandidates = new List<DiscoveredIconLink>();
                 await AddManifestIconsAsync(deferredManifestLinks, manifestCandidates,
-                    request.TimeoutMs, allowPrivateResponse, token).ConfigureAwait(false);
+                    request, token).ConfigureAwait(false);
 
                 if (manifestCandidates.Count > 0)
                 {
@@ -185,9 +184,8 @@ namespace KeeFetch.IconProviders
 
                     if (remainingManifestLinks.Count > 0)
                     {
-                        results.AddRange(await DownloadCandidatesAsync(request.TargetHost,
-                            remainingManifestLinks, candidateTimeout, allowPrivateResponse,
-                            request.MaxIconSize, token).ConfigureAwait(false));
+                        results.AddRange(await DownloadCandidatesAsync(request,
+                            remainingManifestLinks, candidateTimeout, token).ConfigureAwait(false));
                     }
                 }
             }
@@ -196,15 +194,14 @@ namespace KeeFetch.IconProviders
         }
 
         private async Task AddManifestIconsAsync(List<string> manifestLinks,
-            List<DiscoveredIconLink> destination, int requestTimeoutMs,
-            bool allowPrivateResponse, CancellationToken token)
+            List<DiscoveredIconLink> destination, IconRequest request, CancellationToken token)
         {
             foreach (string manifestUrl in manifestLinks.Take(2))
             {
                 token.ThrowIfCancellationRequested();
-                int manifestTimeout = Math.Min(2500, Math.Max(1000, requestTimeoutMs));
+                int manifestTimeout = Math.Min(2500, Math.Max(1000, request.TimeoutMs));
                 var manifestResult = await DownloadDataAsync(manifestUrl, manifestTimeout,
-                    MaxManifestBytes, allowPrivateResponse, token).ConfigureAwait(false);
+                    MaxManifestBytes, request, token).ConfigureAwait(false);
                 if (manifestResult.Data == null)
                     continue;
 
@@ -212,7 +209,7 @@ namespace KeeFetch.IconProviders
                 string manifestBase = manifestResult.ResponseUri != null
                     ? manifestResult.ResponseUri.AbsoluteUri
                     : manifestUrl;
-                destination.AddRange(ParseManifestIcons(manifestJson, manifestBase));
+                destination.AddRange(ParseManifestIcons(manifestJson, manifestBase, request.OriginPolicy));
             }
         }
 
@@ -272,9 +269,8 @@ namespace KeeFetch.IconProviders
                 .ToList();
         }
 
-        private async Task<List<IconCandidate>> DownloadCandidatesAsync(string targetHost,
-            List<DiscoveredIconLink> discoveredLinks, int candidateTimeout, bool allowPrivateResponse,
-            int maxIconSize, CancellationToken token)
+        private async Task<List<IconCandidate>> DownloadCandidatesAsync(IconRequest request,
+            List<DiscoveredIconLink> discoveredLinks, int candidateTimeout, CancellationToken token)
         {
             var results = new List<IconCandidate>();
             if (discoveredLinks == null || discoveredLinks.Count == 0)
@@ -293,8 +289,8 @@ namespace KeeFetch.IconProviders
                 {
                     int order = waveStart + offset;
                     var link = discoveredLinks[order];
-                    waveTasks.Add(DownloadCandidateOnceAsync(targetHost, link, order,
-                        candidateTimeout, allowPrivateResponse, token));
+                    waveTasks.Add(DownloadCandidateOnceAsync(request, link, order,
+                        candidateTimeout, token));
                 }
 
                 CandidateDownloadOutcome[] outcomes = await Task.WhenAll(waveTasks).ConfigureAwait(false);
@@ -304,7 +300,7 @@ namespace KeeFetch.IconProviders
                         results.Add(outcome.Candidate);
                 }
 
-                if (HasStrongCanonicalCandidate(results, maxIconSize))
+                if (HasStrongCanonicalCandidate(results, request.MaxIconSize))
                     break;
             }
 
@@ -312,35 +308,36 @@ namespace KeeFetch.IconProviders
         }
 
         private async Task<CandidateDownloadOutcome> DownloadCandidateOnceAsync(
-            string targetHost, DiscoveredIconLink link, int order, int candidateTimeout,
-            bool allowPrivateResponse, CancellationToken token)
+            IconRequest request, DiscoveredIconLink link, int order, int candidateTimeout,
+            CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
 
             var candidateResult = await DownloadDataAsync(link.Url, candidateTimeout,
-                MaxIconBytes, allowPrivateResponse, token).ConfigureAwait(false);
+                MaxIconBytes, request, token).ConfigureAwait(false);
             if (candidateResult.Data == null)
                 return new CandidateDownloadOutcome(order, null);
 
-            var candidate = BuildCandidate(targetHost, link, candidateResult);
+            var candidate = BuildCandidate(request.TargetHost, link, candidateResult);
             return new CandidateDownloadOutcome(order, candidate);
         }
 
-        internal List<DiscoveredIconLink> ParseIconLinks(string html, string baseUrl)
+        internal List<DiscoveredIconLink> ParseIconLinks(string html, string baseUrl,
+            SameOriginPolicy policy = null)
         {
             var results = new List<DiscoveredIconLink>();
             if (string.IsNullOrEmpty(html))
                 return results;
 
             string head = ExtractHead(html);
-            string resolvedBase = ResolveBaseTag(head, baseUrl);
+            string resolvedBase = ResolveBaseTag(head, baseUrl, policy);
 
             foreach (Match linkMatch in AppleLinkRegex.Matches(head))
             {
                 var hrefMatch = HrefRegex.Match(linkMatch.Value);
                 if (!hrefMatch.Success) continue;
 
-                string href = ResolveUrl(hrefMatch.Groups[1].Value, resolvedBase);
+                string href = ResolveUrl(hrefMatch.Groups[1].Value, resolvedBase, policy);
                 if (href == null) continue;
 
                 int iconSize = 180;
@@ -370,7 +367,7 @@ namespace KeeFetch.IconProviders
                 var hrefMatch = HrefRegex.Match(linkMatch.Value);
                 if (!hrefMatch.Success) continue;
 
-                string href = ResolveUrl(hrefMatch.Groups[1].Value, resolvedBase);
+                string href = ResolveUrl(hrefMatch.Groups[1].Value, resolvedBase, policy);
                 if (href == null) continue;
 
                 int iconSize = 0;
@@ -396,7 +393,7 @@ namespace KeeFetch.IconProviders
                 });
             }
 
-            string ogUrl = ParseOgImage(head, resolvedBase);
+            string ogUrl = ParseOgImage(head, resolvedBase, policy);
             if (ogUrl != null)
             {
                 results.Add(new DiscoveredIconLink
@@ -414,14 +411,15 @@ namespace KeeFetch.IconProviders
             return results;
         }
 
-        internal List<string> ParseManifestLinks(string html, string baseUrl)
+        internal List<string> ParseManifestLinks(string html, string baseUrl,
+            SameOriginPolicy policy = null)
         {
             var results = new List<string>();
             if (string.IsNullOrEmpty(html))
                 return results;
 
             string head = ExtractHead(html);
-            string resolvedBase = ResolveBaseTag(head, baseUrl);
+            string resolvedBase = ResolveBaseTag(head, baseUrl, policy);
 
             foreach (Match linkMatch in ManifestLinkRegex.Matches(head))
             {
@@ -429,7 +427,7 @@ namespace KeeFetch.IconProviders
                 if (!hrefMatch.Success)
                     continue;
 
-                string manifestUrl = ResolveUrl(hrefMatch.Groups[1].Value, resolvedBase);
+                string manifestUrl = ResolveUrl(hrefMatch.Groups[1].Value, resolvedBase, policy);
                 if (manifestUrl != null)
                     results.Add(manifestUrl);
             }
@@ -439,7 +437,8 @@ namespace KeeFetch.IconProviders
                 .ToList();
         }
 
-        internal List<DiscoveredIconLink> ParseManifestIcons(string manifestJson, string manifestUrl)
+        internal List<DiscoveredIconLink> ParseManifestIcons(string manifestJson, string manifestUrl,
+            SameOriginPolicy policy = null)
         {
             var results = new List<DiscoveredIconLink>();
             if (string.IsNullOrWhiteSpace(manifestJson))
@@ -449,7 +448,7 @@ namespace KeeFetch.IconProviders
             {
                 string objectText = match.Value;
                 string src = match.Groups["src"].Value;
-                string resolved = ResolveUrl(src, manifestUrl);
+                string resolved = ResolveUrl(src, manifestUrl, policy);
                 if (resolved == null)
                     continue;
 
@@ -511,7 +510,7 @@ namespace KeeFetch.IconProviders
             return head;
         }
 
-        private static string ResolveBaseTag(string head, string fallbackBase)
+        private static string ResolveBaseTag(string head, string fallbackBase, SameOriginPolicy policy)
         {
             string resolvedBase = fallbackBase;
             var baseMatch = BaseTagRegex.Match(head);
@@ -523,7 +522,9 @@ namespace KeeFetch.IconProviders
             {
                 var fallbackUri = new Uri(fallbackBase);
                 var candidateUri = new Uri(fallbackUri, candidate);
-                if (candidateUri.Host.Equals(fallbackUri.Host, StringComparison.OrdinalIgnoreCase))
+                // In strict mode resolve against the declared base, then filter the
+                // resulting URL before it can consume a candidate or manifest slot.
+                if (policy != null || candidateUri.Host.Equals(fallbackUri.Host, StringComparison.OrdinalIgnoreCase))
                     resolvedBase = candidateUri.AbsoluteUri;
             }
             catch (Exception ex)
@@ -534,7 +535,7 @@ namespace KeeFetch.IconProviders
             return resolvedBase;
         }
 
-        private string ParseOgImage(string head, string baseUrl)
+        private string ParseOgImage(string head, string baseUrl, SameOriginPolicy policy)
         {
             var match = OgImagePropFirstRegex.Match(head);
             if (!match.Success)
@@ -543,10 +544,10 @@ namespace KeeFetch.IconProviders
             if (!match.Success)
                 return null;
 
-            return ResolveUrl(match.Groups[1].Value, baseUrl);
+            return ResolveUrl(match.Groups[1].Value, baseUrl, policy);
         }
 
-        private string ResolveUrl(string href, string baseUrl)
+        private string ResolveUrl(string href, string baseUrl, SameOriginPolicy policy)
         {
             if (string.IsNullOrWhiteSpace(href))
                 return null;
@@ -555,18 +556,21 @@ namespace KeeFetch.IconProviders
             if (href.StartsWith("data:", StringComparison.OrdinalIgnoreCase))
                 return null;
 
-            if (href.StartsWith("//"))
-                href = "https:" + href;
+            if (policy == null)
+            {
+                if (href.StartsWith("//"))
+                    href = "https:" + href;
 
-            if (href.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
-                href.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
-                return href;
+                if (href.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
+                    href.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
+                    return href;
+            }
 
             try
             {
                 var baseUri = new Uri(baseUrl);
                 var resolved = new Uri(baseUri, href);
-                return resolved.AbsoluteUri;
+                return policy == null || policy.Allows(resolved) ? resolved.AbsoluteUri : null;
             }
             catch (Exception ex)
             {
@@ -699,8 +703,14 @@ namespace KeeFetch.IconProviders
             return 0.01;
         }
 
+        private static bool AllowsDestination(IconRequest request, Uri destination)
+        {
+            return (request.OriginPolicy == null || request.OriginPolicy.Allows(destination)) &&
+                (request.AllowPrivateResponse || !Util.IsPrivateHost(destination.Host));
+        }
+
         private async Task<DownloadResult> DownloadDataAsync(string url, int timeoutMs, long maxBytes,
-            bool allowPrivateResponse, CancellationToken token = default(CancellationToken))
+            IconRequest request, CancellationToken token = default(CancellationToken))
         {
             int attempt = 0;
             string currentUrl = url;
@@ -730,12 +740,11 @@ namespace KeeFetch.IconProviders
                     using (var cts = CancellationTokenSource.CreateLinkedTokenSource(token))
                     {
                         cts.CancelAfter(Math.Max(1000, timeoutMs));
-                        // Every redirect hop is checked against the private-host
-                        // policy BEFORE the request is issued; the final response
-                        // is disposed by the caller on every path.
+                        // Discovery filtering is only an optimization. Check the
+                        // original entry boundary again before every actual send.
                         using (var response = await SharedHttp.SendFollowingRedirectsAsync(
                             currentUrl, ConfigureSiteRequest,
-                            next => allowPrivateResponse || !Util.IsPrivateHost(next.Host),
+                            next => AllowsDestination(request, next),
                             "Direct Site",
                             delegate
                             {
@@ -781,7 +790,7 @@ namespace KeeFetch.IconProviders
                                 responseUri = TryParseCurrentUrl(currentUrl);
                             // Defense in depth: the manual redirect loop already
                             // refuses disallowed hosts before contact.
-                            if (!allowPrivateResponse && responseUri != null && Util.IsPrivateHost(responseUri.Host))
+                            if (responseUri != null && !AllowsDestination(request, responseUri))
                             {
                                 return new DownloadResult
                                 {

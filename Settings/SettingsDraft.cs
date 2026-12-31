@@ -52,6 +52,7 @@ namespace KeeFetch.Settings
             }
         }
 
+        public bool StrictSameOrigin { get; set; }
         public bool PrefixUrls { get; set; }
         public bool UseTitleField { get; set; }
         public bool SkipExistingIcons { get; set; }
@@ -72,6 +73,7 @@ namespace KeeFetch.Settings
                 throw new ArgumentNullException("config");
 
             var draft = new SettingsDraft();
+            draft.StrictSameOrigin = config.StrictSameOrigin;
             draft.PrefixUrls = config.PrefixUrls;
             draft.UseTitleField = config.UseTitleField;
             draft.SkipExistingIcons = config.SkipExistingIcons;
@@ -178,7 +180,7 @@ namespace KeeFetch.Settings
                 }
             }
 
-            if (isCustom && !FetchProfileCatalog.Providers.Any(provider => IsProviderEnabled(provider.Id)))
+            if (!StrictSameOrigin && isCustom && !FetchProfileCatalog.Providers.Any(provider => IsProviderEnabled(provider.Id)))
             {
                 errors.Add(new SettingsValidationError(
                     "providers", "enabled-providers", "Enable at least one provider for Custom mode."));
@@ -213,6 +215,7 @@ namespace KeeFetch.Settings
                     "Settings are invalid: " + string.Join(" ", errors.Select(error => error.Message).ToArray()));
             }
 
+            config.StrictSameOrigin = StrictSameOrigin;
             config.PrefixUrls = PrefixUrls;
             config.UseTitleField = UseTitleField;
             config.SkipExistingIcons = SkipExistingIcons;

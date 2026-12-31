@@ -22,11 +22,18 @@ namespace KeeFetch.Settings
                 Math.Min(numTimeout.Maximum, draft.Timeout));
             chkAllowSelfSigned.Checked = draft.AllowSelfSignedCerts;
             chkAllowSyntheticFallbacks.Checked = draft.AllowSyntheticFallbacks;
-            numTimeout.Enabled = isCustom;
-            chkAllowSyntheticFallbacks.Enabled = isCustom;
-            lblManagedHint.Text = isCustom
-                ? "Custom values apply after you save settings."
-                : "The selected profile manages timeout and fallback behavior.";
+            SetStrictSameOrigin(draft.StrictSameOrigin);
+        }
+
+        internal void SetStrictSameOrigin(bool strict)
+        {
+            numTimeout.Enabled = isCustom && !strict;
+            chkAllowSyntheticFallbacks.Enabled = isCustom && !strict;
+            lblManagedHint.Text = strict
+                ? "Strict same-origin mode uses Privacy timeouts and disables generated icons."
+                : isCustom
+                    ? "Custom values apply after you save settings."
+                    : "The selected profile manages timeout and fallback behavior.";
         }
 
         public void SaveToDraft(SettingsDraft draft)
@@ -53,7 +60,7 @@ namespace KeeFetch.Settings
         private void btnResetAdvanced_Click(object sender, EventArgs e)
         {
             chkAllowSelfSigned.Checked = false;
-            if (isCustom)
+            if (numTimeout.Enabled)
             {
                 numTimeout.Value = 15;
                 chkAllowSyntheticFallbacks.Checked = true;

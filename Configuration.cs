@@ -269,6 +269,13 @@ namespace KeeFetch
             useTitleField = null;
         }
 
+        /// <summary>Limit all requests to the web entry's scheme, host and effective port.</summary>
+        public bool StrictSameOrigin
+        {
+            get { return config.GetBool(Prefix + "StrictSameOrigin", false); }
+            set { config.SetBool(Prefix + "StrictSameOrigin", value); }
+        }
+
         public bool SkipExistingIcons
         {
             get

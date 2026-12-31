@@ -9,6 +9,7 @@ namespace KeeFetch.Settings
         private Label lblHeading;
         private Label lblProfile;
         private ComboBox cmbProfile;
+        private CheckBox chkStrictSameOrigin;
         private Label lblRecommended;
         private Label lblProfileDescription;
 
@@ -18,15 +19,17 @@ namespace KeeFetch.Settings
             lblHeading = new Label();
             lblProfile = new Label();
             cmbProfile = new ComboBox();
+            chkStrictSameOrigin = new CheckBox();
             lblRecommended = new Label();
             lblProfileDescription = new Label();
             SuspendLayout();
 
             layout.Name = "overviewLayout";
             layout.ColumnCount = 2;
-            layout.RowCount = 4;
+            layout.RowCount = 5;
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -54,6 +57,15 @@ namespace KeeFetch.Settings
             cmbProfile.TabIndex = 0;
             cmbProfile.SelectedIndexChanged += cmbProfile_SelectedIndexChanged;
 
+            chkStrictSameOrigin.Name = "chkStrictSameOrigin";
+            chkStrictSameOrigin.Text = "Use strict same-&origin mode (Direct Site only)";
+            chkStrictSameOrigin.AccessibleName = "Strict same-origin mode";
+            chkStrictSameOrigin.AutoSize = true;
+            chkStrictSameOrigin.Margin = new Padding(0, 12, 0, 0);
+            chkStrictSameOrigin.TabIndex = 1;
+            chkStrictSameOrigin.CheckedChanged += chkStrictSameOrigin_CheckedChanged;
+            layout.SetColumnSpan(chkStrictSameOrigin, 2);
+
             lblRecommended.Name = "lblRecommended";
             lblRecommended.AutoSize = true;
             lblRecommended.MaximumSize = new Size(620, 0);
@@ -70,8 +82,9 @@ namespace KeeFetch.Settings
             layout.Controls.Add(lblHeading, 0, 0);
             layout.Controls.Add(lblProfile, 0, 1);
             layout.Controls.Add(cmbProfile, 1, 1);
-            layout.Controls.Add(lblRecommended, 0, 2);
-            layout.Controls.Add(lblProfileDescription, 0, 3);
+            layout.Controls.Add(chkStrictSameOrigin, 0, 2);
+            layout.Controls.Add(lblRecommended, 0, 3);
+            layout.Controls.Add(lblProfileDescription, 0, 4);
 
             AutoScaleDimensions = new System.Drawing.SizeF(6F, 13F);
             AutoScaleMode = AutoScaleMode.Font;

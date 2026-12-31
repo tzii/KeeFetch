@@ -92,8 +92,9 @@ namespace KeeFetch
             this.config = config;
             this.entries = entries;
             this.skipExistingCustomIcons = skipExistingCustomIcons;
-            profileId = config.FetchProfileId;
             downloader = new FaviconDownloader(config);
+            profileId = downloader.ResolvedPolicy.StrictSameOrigin
+                ? ProfilePresentation.StrictSameOriginId : config.FetchProfileId;
         }
 
         /// <summary>
@@ -456,6 +457,13 @@ namespace KeeFetch
 
             url = Util.ResolveEntryUrl(entry, db);
 
+            if (string.IsNullOrWhiteSpace(url) && downloader.ResolvedPolicy.StrictSameOrigin)
+            {
+                TrySetOutcome(entryIndex, CreateOutcome(entry, url, BatchEntryStatus.Skipped,
+                    null, false, "Title lookup blocked by policy. A web address is required."));
+                return false;
+            }
+
             if (string.IsNullOrWhiteSpace(url) && config.UseTitleField)
             {
                 string title = entry.Strings.ReadSafe(PwDefs.TitleField);
@@ -517,7 +525,8 @@ namespace KeeFetch
 
             if (result.Status != FaviconStatus.Success || result.IconData == null)
             {
-                bool recoverable = IsRecoverableFailure(result);
+                bool blocked = result.Status == FaviconStatus.BlockedByPolicy;
+                bool recoverable = !blocked && IsRecoverableFailure(result);
                 string primaryDiag = string.IsNullOrWhiteSpace(result.DiagnosticsSummary)
                     ? "No usable icon was found."
                     : result.DiagnosticsSummary;
@@ -537,10 +546,12 @@ namespace KeeFetch
                     TrySetOutcome(item.EntryIndex, CreateOutcome(
                         item.Entry,
                         item.ResolvedUrl,
-                        recoverable ? BatchEntryStatus.RecoverableError : BatchEntryStatus.NotFound,
+                        blocked ? BatchEntryStatus.Skipped :
+                            recoverable ? BatchEntryStatus.RecoverableError : BatchEntryStatus.NotFound,
                         itemResult,
                         recoverable,
-                        diag));
+                        blocked ? "Request blocked by policy. Strict same-origin mode requires " +
+                            "the entry URL's scheme, host and port." : diag));
                     AddDiagnosticsEntry(item.EntryIndex, item.ResolvedUrl, itemResult);
                 }
                 return;

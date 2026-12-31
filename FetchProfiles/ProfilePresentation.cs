@@ -11,10 +11,14 @@ namespace KeeFetch.FetchProfiles
     internal static class ProfilePresentation
     {
         internal const string CustomProfileId = "custom";
+        internal const string StrictSameOriginId = "strict-same-origin";
+        internal const string OriginContacts =
+            "Only Direct Site can make requests. The scheme, host and port must match the entry URL.";
 
         /// <summary>Display name without decoration, e.g. "Balanced" or "Custom".</summary>
         internal static string DisplayName(string profileId)
         {
+            if (profileId == StrictSameOriginId) return "Strict same-origin";
             FetchProfileDefinition profile = Find(profileId);
             if (profile != null)
                 return profile.DisplayName;

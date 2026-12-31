@@ -87,7 +87,11 @@ The profiles come from a [study of 19 provider configurations](docs/benchmarks/v
 
 **Balanced and other resolver-enabled profiles can share entry domains with third-party favicon services.** KeeFetch does not send usernames or passwords and has no telemetry. The first-run dialog explains this before downloading.
 
-**Privacy disables favicon resolvers and Google Play lookup.** Direct Site still follows redirects and site-linked icons or manifests, including those hosted elsewhere. It is not a same-origin network policy.
+**Privacy disables favicon resolvers and Google Play lookup.** Direct Site still follows redirects and site-linked icons or manifests, including those hosted elsewhere.
+
+**For internal sites, turn on Tools → KeeFetch → Settings → Overview → Strict same-origin mode.** This optional setting overrides the saved profile for every entry until you turn it off. Direct Site checks the scheme, host and effective port before each request, including redirects, manifests, icons and fallback paths. For `https://portal.example:8443/login`, an icon on `https://portal.example:8443` is allowed. A link to port 443, another host or HTTP is blocked. If the setting to add `https://` to bare addresses is enabled, that scheme establishes the origin.
+
+Strict mode skips title guesses, Android app lookups, icon services and generated icons. After a blocked redirect, KeeFetch can still try `/favicon.ico` on the original site. If no usable icon remains, the results show **blocked by policy**. This rule compares URLs only. DNS, proxies and network routes remain under the control of your system.
 
 Recognized private hosts are excluded from resolver lookups, and resolver redirects to recognized private hosts are refused before contact. This uses a lexical classifier: it does not detect every internal DNS name or validate DNS answers. Direct Site can contact private hosts.
 

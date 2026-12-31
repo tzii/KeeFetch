@@ -224,7 +224,8 @@ namespace KeeFetch
                 code != HttpStatusCode.Found &&
                 code != HttpStatusCode.SeeOther &&
                 code != HttpStatusCode.RedirectMethod &&
-                code != HttpStatusCode.TemporaryRedirect)
+                code != HttpStatusCode.TemporaryRedirect &&
+                (int)code != 308) // Permanent Redirect has no named constant on older .NET Framework versions.
                 return null;
 
             string location = response.Headers.Location != null

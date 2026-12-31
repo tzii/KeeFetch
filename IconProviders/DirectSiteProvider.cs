@@ -209,7 +209,10 @@ namespace KeeFetch.IconProviders
                     continue;
 
                 string manifestJson = DecodeText(manifestResult.Data);
-                destination.AddRange(ParseManifestIcons(manifestJson, manifestUrl));
+                string manifestBase = manifestResult.ResponseUri != null
+                    ? manifestResult.ResponseUri.AbsoluteUri
+                    : manifestUrl;
+                destination.AddRange(ParseManifestIcons(manifestJson, manifestBase));
             }
         }
 

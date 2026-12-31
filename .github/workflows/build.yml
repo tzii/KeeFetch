@@ -65,9 +65,26 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           python eng/verify-site.py
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -X utf8 eng/test-smoke-site.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
           if (!$edge) { throw 'The installed Microsoft Edge browser is required for website smoke checks.' }
-          ./eng/smoke-site.ps1 -BrowserPath $edge
+          ./eng/smoke-site.ps1 -BrowserPath $edge -OutputDir (Join-Path $env:RUNNER_TEMP 'keefetch-site-smoke')
+
+      - name: Upload website smoke diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: keefetch-site-smoke-${{ github.run_attempt }}
+          retention-days: 7
+          if-no-files-found: warn
+          # Keep the instrumented site and browser profiles out of the artifact.
+          path: |
+            ${{ runner.temp }}/keefetch-site-smoke/*.json
+            ${{ runner.temp }}/keefetch-site-smoke/*.err
+            ${{ runner.temp }}/keefetch-site-smoke/*.log
+            ${{ runner.temp }}/keefetch-site-smoke/*.html
+            ${{ runner.temp }}/keefetch-site-smoke/*.png
 
   build:
     runs-on: windows-latest

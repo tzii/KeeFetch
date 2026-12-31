@@ -58,6 +58,13 @@ namespace KeeFetch.Tests
         }
 
         [TestMethod]
+        public void MapToWebDomain_MatchesPackageCaseExactly()
+        {
+            Assert.AreEqual("gmail.com", AndroidAppMapper.MapToWebDomain("ANDROIDAPP://com.google.android.gm/entry"));
+            Assert.AreEqual("google.com", AndroidAppMapper.MapToWebDomain("androidapp://com.google.android.GM"));
+        }
+
+        [TestMethod]
         public void MapToWebDomain_UnknownPackage_GuessesDomain()
         {
             string result = AndroidAppMapper.MapToWebDomain("androidapp://com.example.app");

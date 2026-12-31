@@ -21,7 +21,7 @@ namespace KeeFetch
         private const long MaxPlayStoreHtmlBytes = 256 * 1024;
         private const long MaxIconBytes = 512 * 1024;
 
-        private static readonly Dictionary<string, string> KnownMappings = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        private static readonly Dictionary<string, string> KnownMappings = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             { "com.google.android.gm", "gmail.com" },
             // ... (rest of mappings preserved below) ...

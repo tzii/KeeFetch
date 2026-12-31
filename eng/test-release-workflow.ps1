@@ -12,6 +12,21 @@ if ($site -match 'contents: write' -or $site -notmatch 'contents: read' -or
 if ($site -notmatch 'persist-credentials: false' -or $build -notmatch 'persist-credentials: false') {
     throw 'Checkouts must not persist credentials.'
 }
+
+# The smoke directory also contains complete browser profiles and a copy of the
+# website. Only top-level diagnostic files should leave the runner on failure.
+$smokeUpload = [regex]::Match($site, '(?ms)^      - name: Upload website smoke diagnostics\r?\n.*?(?=^      - name:|\z)').Value
+if ($site -notmatch 'smoke-site\.ps1 .* -OutputDir .*keefetch-site-smoke' -or
+    $smokeUpload -notmatch 'if: failure\(\)' -or $smokeUpload -notmatch 'uses: actions/upload-artifact@' -or
+    $smokeUpload -notmatch 'retention-days: [1-9]') {
+    throw 'Keep website smoke diagnostics on failed runs.'
+}
+$paths = @([regex]::Matches($smokeUpload, '(?m)^            (\S.*)\r?$') | ForEach-Object { $_.Groups[1].Value.Trim() })
+$expectedPaths = @('json','err','log','html','png' | ForEach-Object { '${{ runner.temp }}/keefetch-site-smoke/*.' + $_ })
+if (!$paths.Count -or (Compare-Object $expectedPaths $paths)) {
+    throw 'Upload only the smoke metadata, logs, DOM and screenshots.'
+}
+
 if ($release -notmatch "(?m)^    if: github.event_name == 'push' && startsWith\(github.ref, 'refs/tags/v'\)\r?$" -or
     $release -notmatch '(?m)^    needs: \[build, site-and-evidence\]\r?$' -or $release -notmatch 'contents: read') {
     throw 'Release verification must be tag-push-only, depend on build and site-and-evidence, and use read-only permission.'

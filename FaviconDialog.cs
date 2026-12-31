@@ -223,7 +223,7 @@ namespace KeeFetch
                 // so duplicate domains share one concurrency slot instead of
                 // blocking distinct domains behind head-of-line duplicates.
                 var targetGroups = new List<TargetBatchGroup>();
-                var groupLookup = new Dictionary<string, TargetBatchGroup>(StringComparer.OrdinalIgnoreCase);
+                var groupLookup = new Dictionary<string, TargetBatchGroup>(StringComparer.Ordinal);
 
                 for (int idx = 0; idx < entries.Length; idx++)
                 {
@@ -422,7 +422,7 @@ namespace KeeFetch
             {
                 string packageName = AndroidAppMapper.GetPackageName(url);
                 if (!string.IsNullOrWhiteSpace(packageName))
-                    return "android:" + packageName.ToLowerInvariant();
+                    return "android:" + packageName;
             }
 
             Uri uri;

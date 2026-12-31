@@ -20,6 +20,9 @@ if (!$BrowserPath -or !(Test-Path -LiteralPath $BrowserPath)) { throw 'Installed
 if (Test-Path -LiteralPath $OutputDir) { throw 'Use a new smoke output directory to avoid stale evidence.' }
 $out = [IO.Path]::GetFullPath($OutputDir)
 New-Item -ItemType Directory -Path $out | Out-Null
+$version = (Get-Item -LiteralPath $BrowserPath).VersionInfo
+[pscustomobject]@{path=$BrowserPath;product=$version.ProductName;version=$version.ProductVersion;mode=$AccessibilityMode} | ConvertTo-Json | Set-Content (Join-Path $out 'browser.json')
+Write-Output "Site smoke evidence: $out"
 $copy = Join-Path $out 'site'
 Copy-Item -LiteralPath (Join-Path $repoRoot 'site') -Destination $copy -Recurse
 $sourceHashes = @{}
@@ -73,10 +76,11 @@ addEventListener('resize', () => { if (document.readyState === 'complete') check
 new MutationObserver(() => { if (document.readyState === 'complete') checkSmoke(); }).observe(document.body, {childList:true,subtree:true});
 '@
 [IO.File]::WriteAllText((Join-Path $copy 'smoke.js'), $smokeJs)
+$runMarker = '<meta name="keefetch-smoke-run" content="' + [guid]::NewGuid().ToString('N') + '">'
 $pages = @('index.html','getting-started.html','profiles.html','privacy.html','troubleshooting.html','benchmarks.html','contributing.html')
 foreach ($page in $pages) {
     $path = Join-Path $copy $page
-    $head = '<meta name="keefetch-smoke-mode" content="'+$AccessibilityMode+'">'
+    $head = $runMarker + '<meta name="keefetch-smoke-mode" content="'+$AccessibilityMode+'">'
     if ($AccessibilityMode -eq 'no-site-scripts') {
         # Block production scripts while allowing only the measurement script.
         $head += '<meta http-equiv="Content-Security-Policy" content="script-src ''nonce-keefetch-smoke''">'
@@ -86,23 +90,98 @@ foreach ($page in $pages) {
     $html = [IO.File]::ReadAllText($path, [Text.Encoding]::UTF8).Replace('<head>', '<head>'+$head).Replace('</head>', $tail+'</head>')
     [IO.File]::WriteAllText($path, $html)
 }
+
+function Complete-SmokeAttempt($job, [switch]$TimedOut, [switch]$Interrupted) {
+    $item = $job.Item
+    $process = $job.Process
+    $record = [ordered]@{
+        page = $item.Page; attempt = $item.Attempt; mode = $AccessibilityMode
+        targetWidth = $item.TargetWidth; targetHeight = $item.TargetHeight
+        windowWidth = $item.WindowWidth; windowHeight = $item.WindowHeight
+        measuredViewport = $null; domStatus = $null; screenshotBytes = 0; runMatched = $false
+        elapsedMs = $job.Stopwatch.ElapsedMilliseconds; timedOut = [bool]$TimedOut
+        pid = $process.Id; exitedBeforeCleanup = $process.HasExited
+        exited = $false; exitCode = $null; streamsComplete = $false
+        outcome = 'failed'; failure = $null
+    }
+    try {
+        try {
+            if (!$record.exitedBeforeCleanup) {
+                # Only terminate this attempt's isolated browser. On PowerShell 7
+                # include its children so inherited pipe handles close too.
+                try {
+                    if ($PSVersionTable.PSVersion.Major -ge 7) { $process.Kill($true) }
+                    else { $process.Kill() }
+                } catch {
+                    if (!$process.HasExited) { Write-Warning "Could not stop $($job.Name): $_" }
+                }
+                [void]$process.WaitForExit(2000)
+            }
+            $record.exited = $process.HasExited
+            if ($record.exited) { $record.exitCode = $process.ExitCode }
+            # A descendant can outlive the browser and hold a pipe open. Bound
+            # cleanup and retain even partial DOM and stderr in that case.
+            $record.streamsComplete = [Threading.Tasks.Task]::WaitAll(
+                [Threading.Tasks.Task[]]@($job.Stdout, $job.Stderr), 2000)
+        } finally {
+            $job.DomStream.Dispose()
+            $job.ErrorStream.Dispose()
+            $process.Dispose()
+        }
+
+        if (Test-Path -LiteralPath $job.Png) { $record.screenshotBytes = (Get-Item -LiteralPath $job.Png).Length }
+        $rendered = [IO.File]::ReadAllText($job.Dom, [Text.Encoding]::UTF8)
+        $record.runMatched = $rendered.Contains($runMarker)
+        if ($rendered -match 'data-smoke-status="([^"]*)"') { $record.domStatus = $Matches[1] }
+        if ($rendered -match 'data-smoke-viewport="([^"]*)"') { $record.measuredViewport = $Matches[1] }
+        if ($Interrupted) { $record.outcome = 'interrupted'; return }
+        if ($TimedOut) { throw "Browser timed out: $($job.Name)" }
+        if ($record.exitCode -ne 0 -or $record.screenshotBytes -lt 1000) {
+            throw "Render failed: $($job.Name) (exit $($record.exitCode))"
+        }
+        if ($record.measuredViewport -notmatch '^(\d+)x(\d+)@1\z') {
+            throw "Missing measured viewport: $($job.Name)"
+        }
+        $width = [int]$Matches[1]
+        $height = [int]$Matches[2]
+        if (!$record.runMatched) { throw "Rendered page belongs to a different smoke run: $($job.Name)" }
+        if ($width -ne $item.TargetWidth -or $height -ne $item.TargetHeight) {
+            if ($item.Attempt -ge 3) {
+                throw "Could not establish exact viewport: $($job.Name) ($width x $height)"
+            }
+            $record.outcome = 'recalibrate'
+        } elseif ($record.domStatus -ne 'pass') {
+            throw "DOM smoke failed: $($job.Name); inspect $($job.Dom)"
+        } else {
+            $record.outcome = 'pass'
+        }
+        return [pscustomobject]@{ Width=$width; Height=$height }
+    } catch {
+        $record.failure = $_.Exception.Message
+        throw
+    } finally {
+        $record | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out ($job.Name + '.json')) -Encoding utf8
+    }
+}
+
+function Assert-SmokeServerRunning {
+    if ($server.HasExited) { throw "Local smoke server exited on port $Port (exit $($server.ExitCode)). See $out\server.err" }
+}
+
 $python = (Get-Command python -ErrorAction Stop).Source
-$serverScript = @'
-import functools, http.server, sys
-port, directory = int(sys.argv[1]), sys.argv[2]
-class Server(http.server.ThreadingHTTPServer):
-    request_queue_size = 128
-    daemon_threads = True
-handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=directory)
-Server(('127.0.0.1', port), handler).serve_forever()
-'@
 $serverScriptPath = Join-Path $out 'smoke-server.py'
-[IO.File]::WriteAllText($serverScriptPath, $serverScript)
-$server = Start-Process -FilePath $python -ArgumentList @(('"'+$serverScriptPath+'"'),"$Port",('"'+$copy+'"')) -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $out 'server.log') -RedirectStandardError (Join-Path $out 'server.err')
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'smoke_server.py') -Destination $serverScriptPath
+$server = Start-Process -FilePath $python -ArgumentList @('-X','utf8',('"'+$serverScriptPath+'"'),"$Port",('"'+$copy+'"')) -WindowStyle Hidden -PassThru -RedirectStandardOutput (Join-Path $out 'server.log') -RedirectStandardError (Join-Path $out 'server.err')
 try {
     $ready = $false
     for ($attempt=0; $attempt -lt 30; $attempt++) {
-        try { Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$Port/index.html" -TimeoutSec 2 | Out-Null; $ready=$true; break } catch { Start-Sleep -Milliseconds 100 }
+        Assert-SmokeServerRunning
+        try { $index = Invoke-WebRequest -UseBasicParsing "http://127.0.0.1:$Port/index.html" -TimeoutSec 2 -MaximumRedirection 0 }
+        catch { Start-Sleep -Milliseconds 100; continue }
+        Assert-SmokeServerRunning
+        if (!$index.Content.Contains($runMarker)) { throw "Another server answered on smoke port $Port." }
+        $ready = $true
+        break
     }
     if (!$ready) { throw 'Local smoke server did not start.' }
     $heights = @{375=812;768=1024;1440=1000}
@@ -129,6 +208,7 @@ try {
 
     try {
         while ($queue.Count -gt 0 -or $active.Count -gt 0) {
+            Assert-SmokeServerRunning
             while ($queue.Count -gt 0 -and $active.Count -lt $MaxParallel) {
                 $item = $queue.Dequeue()
                 $name = [IO.Path]::GetFileNameWithoutExtension($item.Page) + '-' + $item.TargetWidth + '-attempt-' + $item.Attempt
@@ -152,59 +232,45 @@ try {
                 $start.RedirectStandardError = $true
                 $process = New-Object System.Diagnostics.Process
                 $process.StartInfo = $start
-                if (!$process.Start()) {
+                $domStream = $null
+                $errorStream = $null
+                try {
+                    $domStream = [IO.File]::Create($dom)
+                    $errorStream = [IO.File]::Create((Join-Path $out ($name + '.err')))
+                    if (!$process.Start()) { throw "Browser could not start: $name" }
+                } catch {
+                    if ($domStream) { $domStream.Dispose() }
+                    if ($errorStream) { $errorStream.Dispose() }
                     $process.Dispose()
-                    throw "Browser could not start: $name"
+                    throw
                 }
                 $active.Add([pscustomobject]@{
-                    Item      = $item
-                    Name      = $name
-                    Png       = $png
-                    Dom       = $dom
-                    Process   = $process
-                    Stdout    = $process.StandardOutput.ReadToEndAsync()
-                    Stderr    = $process.StandardError.ReadToEndAsync()
-                    Stopwatch = [Diagnostics.Stopwatch]::StartNew()
+                    Item        = $item
+                    Name        = $name
+                    Png         = $png
+                    Dom         = $dom
+                    Process     = $process
+                    Stopwatch   = [Diagnostics.Stopwatch]::StartNew()
+                    DomStream   = $domStream
+                    ErrorStream = $errorStream
+                    Stdout      = $process.StandardOutput.BaseStream.CopyToAsync($domStream)
+                    Stderr      = $process.StandardError.BaseStream.CopyToAsync($errorStream)
                 })
             }
 
             $progressed = $false
             for ($i = $active.Count - 1; $i -ge 0; $i--) {
                 $job = $active[$i]
-                if (!$job.Process.HasExited) {
-                    if ($job.Stopwatch.ElapsedMilliseconds -gt 45000) {
-                        Stop-Process -Id $job.Process.Id -Force -ErrorAction SilentlyContinue
-                        throw "Browser timed out: $($job.Name)"
-                    }
-                    continue
-                }
+                $finished = $job.Process.HasExited -and $job.Stdout.IsCompleted -and $job.Stderr.IsCompleted
+                if (!$finished -and $job.Stopwatch.ElapsedMilliseconds -le 45000) { continue }
 
                 $progressed = $true
                 $active.RemoveAt($i)
-                try {
-                    # Ensure asynchronous pipe reads finish after process exit.
-                    $job.Process.WaitForExit()
-                    $exitCode = $job.Process.ExitCode
-                    [IO.File]::WriteAllText($job.Dom, $job.Stdout.GetAwaiter().GetResult())
-                    [IO.File]::WriteAllText((Join-Path $out ($job.Name + '.err')), $job.Stderr.GetAwaiter().GetResult())
-                } finally {
-                    $job.Process.Dispose()
-                }
-
-                if ($exitCode -ne 0 -or !(Test-Path $job.Png) -or (Get-Item $job.Png).Length -lt 1000) {
-                    throw "Render failed: $($job.Name) (exit $exitCode)"
-                }
-                $rendered = [IO.File]::ReadAllText($job.Dom, [Text.Encoding]::UTF8)
-                if ($rendered -notmatch 'data-smoke-viewport="(\d+)x(\d+)@1"') {
-                    throw "Missing measured viewport: $($job.Name)"
-                }
-                $actualWidth = [int]$Matches[1]
-                $actualHeight = [int]$Matches[2]
+                $measured = Complete-SmokeAttempt $job -TimedOut:(!$finished)
+                $actualWidth = $measured.Width
+                $actualHeight = $measured.Height
                 $item = $job.Item
                 if ($actualWidth -ne $item.TargetWidth -or $actualHeight -ne $item.TargetHeight) {
-                    if ($item.Attempt -ge 3) {
-                        throw "Could not establish exact viewport: $($job.Name) ($actualWidth x $actualHeight)"
-                    }
                     # Account for platform-specific desktop frame insets. Preserve
                     # every attempted DOM/screenshot and remeasure a fresh process.
                     $queue.Enqueue([pscustomobject]@{
@@ -217,9 +283,6 @@ try {
                         Attempt      = $item.Attempt + 1
                     })
                     continue
-                }
-                if ($rendered -notmatch 'data-smoke-status="pass"') {
-                    throw "DOM smoke failed: $($job.Name); inspect $($job.Dom)"
                 }
                 $orderedResults[$item.Index] = [pscustomobject]@{
                     page       = $item.Page
@@ -238,19 +301,14 @@ try {
         }
     } finally {
         foreach ($job in $active) {
-            try {
-                if (!$job.Process.HasExited) {
-                    Stop-Process -Id $job.Process.Id -Force -ErrorAction SilentlyContinue
-                }
-            } catch { }
-            try { $job.Process.Dispose() } catch { }
+            try { Complete-SmokeAttempt $job -Interrupted }
+            catch { Write-Warning "Interrupted attempt $($job.Name): $_" }
         }
     }
 
+    Assert-SmokeServerRunning
     $results = @($orderedResults)
     $results | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $out 'results.json')
-    $version = (Get-Item -LiteralPath $BrowserPath).VersionInfo
-    [pscustomobject]@{path=$BrowserPath;product=$version.ProductName;version=$version.ProductVersion;mode=$AccessibilityMode} | ConvertTo-Json | Set-Content (Join-Path $out 'browser.json')
     Write-Output "Site smoke passed: $($results.Count) page/viewports. Evidence: $out"
 } finally {
     if (!$server.HasExited) { Stop-Process -Id $server.Id -ErrorAction SilentlyContinue }

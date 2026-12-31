@@ -505,7 +505,8 @@ namespace KeeFetch.Tests
             var dialog = new FaviconDialog(null, config, entries, false);
             typeof(FaviconDialog).GetMethod("ResetRunState", BindingFlags.Instance | BindingFlags.NonPublic)
                 .Invoke(dialog, null);
-            await dialog.DoWork(db, CancellationToken.None);
+            dialog.CaptureEntries(db);
+            await dialog.DoWork(CancellationToken.None);
             Assert.AreEqual(2, handler.RequestsForHost("play.google.com"));
             Assert.AreEqual(1, handler.UrlCounts["https://web.example/"]);
         }
@@ -585,7 +586,8 @@ namespace KeeFetch.Tests
             typeof(FaviconDialog).GetMethod("ResetRunState", BindingFlags.Instance | BindingFlags.NonPublic)
                 .Invoke(dialog, null);
 
-            await dialog.DoWork(db, CancellationToken.None);
+            dialog.CaptureEntries(db);
+            await dialog.DoWork(CancellationToken.None);
 
             // Apply all queued icon updates and verify Undo removes every added icon.
             var pendingField = typeof(FaviconDialog).GetField("pendingIconUpdates", BindingFlags.Instance | BindingFlags.NonPublic);
@@ -652,7 +654,7 @@ namespace KeeFetch.Tests
                 {
                     i, entries[i], fakeHash, quadrantPng64, "site" + (i % 100) + ".example",
                     IconSelection.IconTier.SiteCanonical, false, "https://site" + (i % 100) + ".example/",
-                    "direct-site", 5L, string.Empty
+                    "direct-site", 5L, string.Empty, "E" + i
                 });
                 applyMethod.Invoke(dialog, new object[] { db, pending });
             }

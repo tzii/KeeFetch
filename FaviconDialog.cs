@@ -47,7 +47,8 @@ namespace KeeFetch
         private PwDatabase runDatabase;
         private PwGroup runRoot;
         private Func<PwDatabase> activeDatabase;
-        private IconReview review;
+        private IconReview snapshots;
+        private bool reviewFirst;
         private bool reviewLimitExceeded;
 
         // Indexed by entry position so the report keeps the run's order even
@@ -151,12 +152,10 @@ namespace KeeFetch
             if (runDatabase == null || !runDatabase.IsOpen)
                 throw new InvalidOperationException("The selected database is no longer open.");
             runRoot = runDatabase.RootGroup;
-            if (config.ReviewFirst)
-            {
-                if (entries.Length > IconReview.MaxEntries)
-                    throw new InvalidOperationException("Review first supports up to 5,000 entries. Select a smaller batch.");
-                review = new IconReview(runDatabase, entries);
-            }
+            reviewFirst = config.ReviewFirst;
+            if (reviewFirst && entries.Length > IconReview.MaxEntries)
+                throw new InvalidOperationException("Review first supports up to 5,000 entries. Select a smaller batch.");
+            CaptureEntries(runDatabase);
             cts = new CancellationTokenSource();
 
             logger = createLogger();
@@ -169,7 +168,7 @@ namespace KeeFetch
             bool wasCancelled;
             try
             {
-                var workTask = Task.Run(() => DoWork(runDatabase, cts.Token), cts.Token);
+                var workTask = Task.Run(() => DoWork(cts.Token), cts.Token);
 
                 while (!workTask.IsCompleted)
                 {
@@ -179,8 +178,8 @@ namespace KeeFetch
                         logger.SetText("Cancelling...", LogStatusType.Warning);
                     }
 
-                    if (review == null)
-                        FlushPendingUpdates(UiApplyBatchSize, null);
+                    if (!reviewFirst)
+                        FlushPendingUpdates(UiApplyBatchSize);
                     UpdateProgressDisplay(false);
 
                     await Task.Delay(UiPollDelayMs);
@@ -188,7 +187,7 @@ namespace KeeFetch
 
                 await workTask;
                 // The user can cancel between the last poll and the final request finishing.
-                if (review != null && (!IsActive() || !logger.ContinueWork()))
+                if (reviewFirst && (!IsActive() || !logger.ContinueWork()))
                     cts.Cancel();
             }
             catch (OperationCanceledException)
@@ -197,8 +196,8 @@ namespace KeeFetch
             }
             finally
             {
-                if (review == null)
-                    FlushPendingUpdates(int.MaxValue, null);
+                if (!reviewFirst)
+                    FlushPendingUpdates(int.MaxValue);
                 runStopwatch.Stop();
                 UpdateProgressDisplay(true);
                 FaviconDownloader.ClearCache();
@@ -207,7 +206,7 @@ namespace KeeFetch
                 cts.Dispose();
             }
 
-            if (review != null)
+            if (reviewFirst)
             {
                 try
                 {
@@ -218,13 +217,13 @@ namespace KeeFetch
                 }
                 finally
                 {
-                    review = null;
                     PendingIconUpdate discarded;
                     while (pendingIconUpdates.TryDequeue(out discarded))
                         Interlocked.Decrement(ref pendingIconUpdateCount);
                 }
             }
             CompleteMissingOutcomes(wasCancelled);
+            snapshots = null;
             return BuildBatchRunResult(entries, outcomes, wasCancelled, runStopwatch.Elapsed,
                 profileId, BuildDiagnosticsReport(), changeSet);
         }
@@ -247,18 +246,19 @@ namespace KeeFetch
         {
             if (!IsActive())
                 return false;
-            IList<IconReview.Item> rows = review.Prepare(pendingIconUpdates);
+            IList<IconReview.Item> rows = snapshots.Prepare(pendingIconUpdates);
             if (rows.Count > 0 && !confirm(rows))
                 return false;
             if (!IsActive())
                 return false;
-            FlushPendingUpdates(int.MaxValue, review.Members());
+            FlushPendingUpdates(int.MaxValue);
             return true;
         }
 
         private void ResetRunState()
         {
-            review = null;
+            snapshots = null;
+            reviewFirst = false;
             reviewLimitExceeded = false;
             totalCount = entries == null ? 0 : entries.Length;
             successCount = 0;
@@ -286,7 +286,12 @@ namespace KeeFetch
             lock (errorLogLock) { errorLog.Clear(); }
         }
 
-        internal async Task DoWork(PwDatabase db, CancellationToken token)
+        internal void CaptureEntries(PwDatabase db)
+        {
+            snapshots = new IconReview(db, entries);
+        }
+
+        internal async Task DoWork(CancellationToken token)
         {
             FaviconDownloader.SetupTls();
 
@@ -310,7 +315,7 @@ namespace KeeFetch
                     try
                     {
                         string resolvedUrl;
-                        if (!TryPrepareFetchUrl(idx, entry, db, out resolvedUrl))
+                        if (!TryPrepareFetchUrl(idx, entry, out resolvedUrl))
                             continue;
 
                         string targetKey = BuildBatchTargetKey(resolvedUrl, idx);
@@ -329,10 +334,11 @@ namespace KeeFetch
                     }
                     catch (Exception ex)
                     {
-                        string fallbackUrl = ReadEntryValue(entry, PwDefs.UrlField, "?");
+                        var captured = snapshots.Snapshot(idx);
+                        string fallbackUrl = captured == null ? "?" : captured.Address;
                         AddError(idx, fallbackUrl, ex);
                         TrySetOutcome(idx, CreateOutcome(
-                            entry,
+                            idx,
                             fallbackUrl,
                             BatchEntryStatus.RecoverableError,
                             null,
@@ -369,7 +375,7 @@ namespace KeeFetch
                                     foreach (EntryWorkItem item in group.Members)
                                     {
                                         TrySetOutcome(item.EntryIndex, CreateOutcome(
-                                            item.Entry,
+                                            item.EntryIndex,
                                             null,
                                             BatchEntryStatus.Cancelled,
                                             null,
@@ -381,12 +387,10 @@ namespace KeeFetch
                                 {
                                     foreach (EntryWorkItem item in group.Members)
                                     {
-                                        string url = !string.IsNullOrEmpty(item.ResolvedUrl)
-                                            ? item.ResolvedUrl
-                                            : ReadEntryValue(item.Entry, PwDefs.UrlField, "?");
+                                        string url = item.ResolvedUrl;
                                         AddError(item.EntryIndex, url, ex);
                                         TrySetOutcome(item.EntryIndex, CreateOutcome(
-                                            item.Entry,
+                                            item.EntryIndex,
                                             url,
                                             BatchEntryStatus.RecoverableError,
                                             null,
@@ -429,13 +433,13 @@ namespace KeeFetch
             }
         }
 
-        private bool TryPrepareFetchUrl(int entryIndex, PwEntry entry, PwDatabase db, out string url)
+        private bool TryPrepareFetchUrl(int entryIndex, PwEntry entry, out string url)
         {
             url = null;
             if (entry == null)
             {
                 TrySetOutcome(entryIndex, CreateOutcome(
-                    null,
+                    entryIndex,
                     null,
                     BatchEntryStatus.InvalidInput,
                     null,
@@ -444,12 +448,17 @@ namespace KeeFetch
                 return false;
             }
 
-            var snapshot = review == null ? null : review.Snapshot(entryIndex);
-            if (skipExistingCustomIcons && (snapshot != null ? snapshot.HasCustomIcon :
-                !entry.CustomIconUuid.Equals(PwUuid.Zero)))
+            var snapshot = snapshots.Snapshot(entryIndex);
+            if (snapshot == null)
+            {
+                TrySetOutcome(entryIndex, CreateOutcome(entryIndex, null, BatchEntryStatus.Skipped,
+                    null, false, "Entry is outside the selected database."));
+                return false;
+            }
+            if (skipExistingCustomIcons && snapshot.HasCustomIcon)
             {
                 TrySetOutcome(entryIndex, CreateOutcome(
-                    entry,
+                    entryIndex,
                     null,
                     BatchEntryStatus.Skipped,
                     null,
@@ -458,18 +467,18 @@ namespace KeeFetch
                 return false;
             }
 
-            url = snapshot != null ? snapshot.Address : Util.ResolveEntryUrl(entry, db);
+            url = snapshot.Address;
 
             if (string.IsNullOrWhiteSpace(url) && config.UseTitleField)
             {
-                string title = snapshot != null ? snapshot.Title : entry.Strings.ReadSafe(PwDefs.TitleField);
+                string title = snapshot.Title;
                 url = Util.GuessDomainFromTitle(title);
             }
 
             if (string.IsNullOrWhiteSpace(url))
             {
                 TrySetOutcome(entryIndex, CreateOutcome(
-                    entry,
+                    entryIndex,
                     url,
                     BatchEntryStatus.InvalidInput,
                     null,
@@ -483,7 +492,7 @@ namespace KeeFetch
                 // cmd://, file:// and similar addresses are not looked up; a
                 // command line can contain a password.
                 TrySetOutcome(entryIndex, CreateOutcome(
-                    entry,
+                    entryIndex,
                     url,
                     BatchEntryStatus.InvalidInput,
                     null,
@@ -539,7 +548,7 @@ namespace KeeFetch
                             : itemResult.DiagnosticsSummary);
 
                     TrySetOutcome(item.EntryIndex, CreateOutcome(
-                        item.Entry,
+                        item.EntryIndex,
                         item.ResolvedUrl,
                         recoverable ? BatchEntryStatus.RecoverableError : BatchEntryStatus.NotFound,
                         itemResult,
@@ -550,7 +559,7 @@ namespace KeeFetch
                 return;
             }
 
-            if (review != null && !review.ReserveImage(result.IconData.Length))
+            if (reviewFirst && !snapshots.ReserveImage(result.IconData.Length))
             {
                 reviewLimitExceeded = true;
                 cts.Cancel();
@@ -572,14 +581,16 @@ namespace KeeFetch
                     item.EntryIndex, item.Entry, iconHash,
                     result.IconData, result.Host, result.SelectedTier,
                     result.WasSyntheticFallback, item.ResolvedUrl, providerId,
-                    itemResult.ElapsedMilliseconds, itemResult.DiagnosticsSummary));
+                    itemResult.ElapsedMilliseconds, itemResult.DiagnosticsSummary, snapshots.Snapshot(item.EntryIndex).Title));
 
                 AddDiagnosticsEntry(item.EntryIndex, item.ResolvedUrl, itemResult);
             }
         }
 
-        private void FlushPendingUpdates(int maxBatchSize, HashSet<PwEntry> reviewedMembers)
+        private void FlushPendingUpdates(int maxBatchSize)
         {
+            // Refresh after every UI yield, including same-count icon replacements.
+            knownIcons = null;
             PendingIconUpdate pending;
             while (maxBatchSize-- > 0 && pendingIconUpdates.TryDequeue(out pending))
             {
@@ -594,20 +605,17 @@ namespace KeeFetch
                     }
                     lock (runDatabase)
                     {
-                        if (review != null)
+                        string reason = snapshots.SkipReason(pending.EntryIndex, reviewFirst);
+                        if (reason != null)
                         {
-                            string reason = review.SkipReason(pending.EntryIndex, reviewedMembers);
-                            if (reason != null)
-                            {
-                                TrySetOutcome(pending.EntryIndex, pending.Outcome(BatchEntryStatus.Skipped, reason));
-                                continue;
-                            }
+                            TrySetOutcome(pending.EntryIndex, pending.Outcome(BatchEntryStatus.Skipped, reason));
+                            continue;
                         }
                         if (ApplyIconUpdate(runDatabase, pending))
                             TrySetOutcome(pending.EntryIndex, pending.Outcome(BatchEntryStatus.Updated, pending.Diagnostic));
                         else
                             TrySetOutcome(pending.EntryIndex, pending.Outcome(BatchEntryStatus.Skipped,
-                                "An existing custom icon differs from the approved image."));
+                                "An existing custom icon is ambiguous or has different image data."));
                     }
                 }
                 catch (Exception ex)
@@ -622,11 +630,21 @@ namespace KeeFetch
         {
             PwUuid iconUuid = new PwUuid(pending.IconHash);
             EnsureKnownIconsSynced(db);
+            PwEntry entry = pending.Entry;
+            PwUuid previousIconUuid = entry.CustomIconUuid;
+            PwCustomIcon previous;
+            if (!previousIconUuid.Equals(PwUuid.Zero) &&
+                knownIcons.TryGetValue(previousIconUuid, out previous))
+            {
+                if (previous == null) return false;
+                changeSet.RememberIcon(previous);
+            }
+
             PwCustomIcon existing;
             if (knownIcons.TryGetValue(iconUuid, out existing))
             {
                 // A custom icon can be replaced without changing its UUID.
-                if (review != null && !existing.ImageDataPng.SequenceEqual(pending.IconData))
+                if (existing == null || !existing.ImageDataPng.SequenceEqual(pending.IconData))
                     return false;
             }
             else
@@ -674,8 +692,7 @@ namespace KeeFetch
                 dbModified = true;
             }
 
-            PwEntry entry = pending.Entry;
-            PwUuid previousIconUuid = entry.CustomIconUuid;
+            changeSet.RememberIcon(knownIcons[iconUuid]);
             if (!previousIconUuid.Equals(iconUuid))
             {
                 // Keep the previous state in the entry history, like an edit
@@ -735,7 +752,7 @@ namespace KeeFetch
             if (cancellationRequested && !isComplete)
                 detail = "Waiting for active requests";
             else if (currentPending > 0)
-                detail = review == null ? "Applying downloaded icons" : currentPending + " awaiting review";
+                detail = !reviewFirst ? "Applying downloaded icons" : currentPending + " awaiting review";
 
             return new BatchProgressSnapshot(
                 totalCount,
@@ -746,7 +763,7 @@ namespace KeeFetch
                 currentErrors,
                 cancellationRequested,
                 isComplete,
-                detail, review == null ? 0 : currentPending);
+                detail, !reviewFirst ? 0 : currentPending);
         }
 
         private void ApplyDatabaseChanges()
@@ -784,7 +801,7 @@ namespace KeeFetch
                     continue;
 
                 TrySetOutcome(i, CreateOutcome(
-                    entries[i],
+                    i,
                     null,
                     wasCancelled ? BatchEntryStatus.Cancelled : BatchEntryStatus.RecoverableError,
                     null,
@@ -910,17 +927,18 @@ namespace KeeFetch
                 changes);
         }
 
-        private static BatchEntryOutcome CreateOutcome(
-            PwEntry entry,
+        private BatchEntryOutcome CreateOutcome(
+            int entryIndex,
             string resolvedUrl,
             BatchEntryStatus status,
             FaviconResult result,
             bool recoverable,
             string diagnostic)
         {
+            var snapshot = snapshots.Snapshot(entryIndex);
             return new BatchEntryOutcome(
-                entry,
-                ReadEntryValue(entry, PwDefs.TitleField, string.Empty),
+                entries[entryIndex],
+                snapshot == null ? string.Empty : snapshot.Title,
                 resolvedUrl ?? string.Empty,
                 status,
                 result != null ? GetProviderId(result.Provider) : string.Empty,
@@ -1023,12 +1041,7 @@ namespace KeeFetch
             }
 
             knownIconDb = db;
-            knownIcons = new Dictionary<PwUuid, PwCustomIcon>();
-            foreach (PwCustomIcon icon in db.CustomIcons)
-            {
-                if (icon != null && icon.Uuid != null)
-                    knownIcons[icon.Uuid] = icon;
-            }
+            knownIcons = RunChangeSet.IndexIcons(db);
             knownIconListCount = count;
         }
 
@@ -1064,7 +1077,7 @@ namespace KeeFetch
             public PendingIconUpdate(int entryIndex, PwEntry entry, byte[] iconHash,
                 byte[] iconData, string iconHost, IconTier selectedTier,
                 bool wasSyntheticFallback, string resolvedUrl, string providerId,
-                long elapsedMilliseconds, string diagnostic)
+                long elapsedMilliseconds, string diagnostic, string entryTitle)
             {
                 EntryIndex = entryIndex;
                 Entry = entry;
@@ -1074,7 +1087,7 @@ namespace KeeFetch
                 SelectedTier = selectedTier;
                 WasSyntheticFallback = wasSyntheticFallback;
                 ResolvedUrl = resolvedUrl ?? string.Empty;
-                EntryTitle = ReadEntryValue(entry, PwDefs.TitleField, string.Empty);
+                EntryTitle = entryTitle;
                 ProviderId = providerId ?? string.Empty;
                 ElapsedMilliseconds = Math.Max(0L, elapsedMilliseconds);
                 Diagnostic = diagnostic ?? string.Empty;

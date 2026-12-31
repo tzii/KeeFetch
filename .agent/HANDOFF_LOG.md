@@ -1,3 +1,4 @@
+2026-12-31 · tzii · REVIEW · Addressed follow-up findings on the download safeguards in #36 and #37. Verify both modes with a disposable vault and internal sites before release.
 2026-12-31 · tzii · REVIEW · Guarded reviewed writes and Undo in #36 and added opt-in strict same-origin fetching in #37. Local gates and CI passed on both implementations. Human KeePass verification remains.
 2026-12-31 · tzii · WORKING · Added optional per-entry icon review and disposable-database tests on top of #34. Check the pull request gates and exercise the plugin in KeePass before release.
 2026-12-31 · tzii · WORKING · Isolated Android package icons, handled manifest redirects and added smoke-server ownership checks and failure diagnostics. Check the pull request builds before review.

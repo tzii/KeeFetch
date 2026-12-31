@@ -13,7 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Review uses the original address, respects late cancellation and skips recycled entries or conflicting icon images. Undo and save stay bound to the original open vault. Raw provider images are released after selection during review.
+- Both download modes check vault membership, use captured addresses and titles, and skip stale entries or ambiguous icon IDs. Undo requires unchanged icons in the original open vault.
+- Review respects late cancellation and releases raw provider images after selection.
 
 ## [1.4.2] - 2026-12-29
 

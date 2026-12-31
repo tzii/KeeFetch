@@ -284,7 +284,7 @@ namespace KeeFetch.Tests
             var rows = review.Prepare(entries.Select((entry, index) =>
                 new FaviconDialog.PendingIconUpdate(index, entry, Util.HashData(png), png,
                     "shared.example", IconTier.SiteCanonical, false, "https://shared.example",
-                    "direct-site", 20, "")));
+                    "direct-site", 20, "", "Same title")));
             using (var icons = new ImageList())
             using (var original = new Bitmap(16, 16))
             using (var form = new IconReviewForm(rows, db, icons, () => true))
@@ -321,7 +321,7 @@ namespace KeeFetch.Tests
                 "{REF:A@I:" + entries[1].Uuid.ToHexString() + "}"));
             var review = new IconReview(db, entries);
             entries[1].Strings.Set(PwDefs.UrlField, new ProtectedString(false, "https://other.example"));
-            Assert.IsTrue(review.SkipReason(0, review.Members()).Contains("changed"));
+            Assert.IsTrue(review.SkipReason(0).Contains("changed"));
         }
 
         [TestMethod]
@@ -444,6 +444,165 @@ namespace KeeFetch.Tests
             db.Close();
             db.New(new IOConnectionInfo(), new CompositeKey());
             Assert.IsFalse(dialog.IsActive());
+        }
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public async Task ForeignEntriesAreRejectedBeforeAnyLookup(bool reviewFirst)
+        {
+            config.ReviewFirst = reviewFirst;
+            current = new PwDatabase();
+            current.New(new IOConnectionInfo(), new CompositeKey());
+            current.Modified = db.Modified = false;
+            var handler = new CountRequests();
+            SharedHttp.ReplaceClientForTests(new HttpClient(handler));
+            entries[1].Strings.Set(PwDefs.UrlField, new ProtectedString(false, "https://uncached.example/"));
+            var result = await Run(rows => true);
+            AssertUntouched();
+            Assert.AreEqual(0, current.CustomIcons.Count);
+            Assert.IsFalse(current.Modified || db.Modified);
+            Assert.AreEqual(0, handler.Count);
+            Assert.AreEqual(2, result.SkippedCount);
+        }
+
+        [TestMethod]
+        public async Task ImmediateWritesRecheckAddressAndMembership()
+        {
+            config.ReviewFirst = false;
+            FaviconDownloader.CacheIcon("https://edited.example:443", png);
+            progress.OnStart = () =>
+            {
+                entries[0].Strings.Set(PwDefs.UrlField, new ProtectedString(false, "https://edited.example/"));
+                db.RootGroup.Entries.Remove(entries[1]);
+            };
+            var result = await Run(rows => false);
+            Assert.AreEqual(2, result.SkippedCount);
+            AssertUntouched();
+        }
+
+        [TestMethod]
+        public async Task ImmediateWritesRecheckRecycleBin()
+        {
+            config.ReviewFirst = false;
+            var bin = new PwGroup(true, true, "Recycle Bin", PwIcon.TrashBin);
+            db.RootGroup.AddGroup(bin, true);
+            db.RecycleBinUuid = bin.Uuid;
+            progress.OnStart = () =>
+            {
+                foreach (var entry in entries)
+                {
+                    db.RootGroup.Entries.Remove(entry);
+                    bin.AddEntry(entry, true);
+                }
+            };
+            var result = await Run(rows => false);
+            Assert.AreEqual(2, result.SkippedCount);
+            AssertUntouched();
+        }
+
+        [TestMethod]
+        public async Task PendingAndUnsuccessfulOutcomesUseCapturedTitles()
+        {
+            entries[1].Strings.Set(PwDefs.UrlField, new ProtectedString(false, "file:///offline"));
+            progress.OnStart = () =>
+            {
+                foreach (var entry in entries)
+                    entry.Strings.Set(PwDefs.TitleField, new ProtectedString(false, "Edited during request"));
+            };
+            progress.OnEnd = () =>
+            {
+                foreach (var entry in entries)
+                    entry.Strings.Set(PwDefs.TitleField, new ProtectedString(false, "Same title"));
+            };
+            var result = await Run(rows =>
+            {
+                Assert.AreEqual("Same title", rows.Single().Proposal.EntryTitle);
+                return true;
+            });
+            Assert.IsTrue(result.Outcomes.All(o => o.Title == "Same title"));
+        }
+
+        private static PwCustomIcon Replacement(PwUuid id)
+        {
+            using (var bitmap = new Bitmap(16, 16))
+            using (var stream = new MemoryStream())
+            {
+                bitmap.Save(stream, ImageFormat.Png);
+                return new PwCustomIcon(id, stream.ToArray());
+            }
+        }
+
+        [TestMethod]
+        public async Task DuplicateIconIdsCannotAuthorizeTheWrongImage()
+        {
+            var id = new PwUuid(Util.HashData(png));
+            db.CustomIcons.Add(Replacement(id));
+            db.CustomIcons.Add(new PwCustomIcon(id, png));
+            Assert.AreEqual(0, db.GetCustomIconIndex(id));
+            var result = await Run(rows => true);
+            Assert.AreEqual(2, result.SkippedCount);
+            Assert.IsFalse(result.Changes.HasChanges);
+        }
+
+        [TestMethod]
+        [DataRow(true)]
+        [DataRow(false)]
+        public async Task UndoDoesNotRestoreOverOrDeleteAReplacement(bool stillAssigned)
+        {
+            var result = await Run(rows => true);
+            var id = entries[0].CustomIconUuid;
+            var replacement = Replacement(id);
+            db.CustomIcons[0] = replacement;
+            if (!stillAssigned)
+                foreach (var entry in entries) entry.CustomIconUuid = PwUuid.Zero;
+            Assert.AreEqual(0, result.Changes.Undo(db));
+            Assert.AreSame(replacement, db.CustomIcons.Single());
+            Assert.IsTrue(entries.All(e => e.History.UCount == 1));
+        }
+
+        [TestMethod]
+        [DataRow(true)]
+        [DataRow(false)]
+        public async Task UndoRequiresTheOriginalPreviousImage(bool missing)
+        {
+            var id = new PwUuid(true);
+            db.CustomIcons.Add(new PwCustomIcon(id, png));
+            foreach (var entry in entries) entry.CustomIconUuid = id;
+            var result = await Run(rows => true);
+            var added = entries[0].CustomIconUuid;
+            if (missing) db.CustomIcons.RemoveAt(0);
+            else db.CustomIcons[0] = Replacement(id);
+            Assert.AreEqual(0, result.Changes.Undo(db));
+            Assert.IsTrue(entries.All(e => e.CustomIconUuid.Equals(added) && e.History.UCount == 1));
+            Assert.IsTrue(db.GetCustomIconIndex(added) >= 0);
+        }
+
+        [TestMethod]
+        [DataRow(true)]
+        [DataRow(false)]
+        public async Task RemovingEntryBetweenWritesInvalidatesIt(bool reviewFirst)
+        {
+            config.ReviewFirst = reviewFirst;
+            var dialog = new FaviconDialog(null, config, entries, false);
+            var result = await dialog.RunBatchAsync(() =>
+            {
+                if (entries[0].History.UCount != 0) db.RootGroup.Entries.Remove(entries[1]);
+                return current;
+            }, () => progress, rows => true);
+            Assert.AreEqual(1, result.UpdatedCount);
+            Assert.AreEqual(1, result.SkippedCount);
+            Assert.AreEqual(0u, entries[1].History.UCount);
+        }
+
+        private sealed class CountRequests : HttpMessageHandler
+        {
+            internal int Count;
+            protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+            {
+                Interlocked.Increment(ref Count);
+                return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.NotFound));
+            }
         }
 
         private sealed class Progress : IStatusLogger

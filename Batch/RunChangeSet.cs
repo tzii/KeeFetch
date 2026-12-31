@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using KeePassLib;
 using KeePassLib.Delegates;
 
@@ -36,6 +37,42 @@ namespace KeeFetch.Batch
     {
         private readonly List<AppliedIconChange> changes = new List<AppliedIconChange>();
         private readonly List<PwUuid> addedIconUuids = new List<PwUuid>();
+        private readonly Dictionary<PwUuid, PwCustomIcon> originals = new Dictionary<PwUuid, PwCustomIcon>();
+        private readonly Dictionary<PwUuid, byte[]> fingerprints = new Dictionary<PwUuid, byte[]>();
+
+        /// <summary>A duplicate UUID is ambiguous even if one of its images matches.</summary>
+        internal static Dictionary<PwUuid, PwCustomIcon> IndexIcons(PwDatabase db)
+        {
+            var icons = new Dictionary<PwUuid, PwCustomIcon>();
+            foreach (PwCustomIcon icon in db.CustomIcons)
+            {
+                if (icon != null && icon.Uuid != null)
+                    icons[icon.Uuid] = icons.ContainsKey(icon.Uuid) ? null : icon;
+            }
+            return icons;
+        }
+
+        // Retain one identity and fingerprint per distinct icon, never a PNG copy per entry.
+        internal void RememberIcon(PwCustomIcon icon)
+        {
+            if (icon == null || originals.ContainsKey(icon.Uuid)) return;
+            originals.Add(icon.Uuid, icon);
+            fingerprints.Add(icon.Uuid, Util.HashData(icon.ImageDataPng));
+        }
+
+        private HashSet<PwUuid> UnchangedIcons(PwDatabase db)
+        {
+            var current = IndexIcons(db);
+            var unchanged = new HashSet<PwUuid> { PwUuid.Zero };
+            foreach (var original in originals)
+            {
+                PwCustomIcon icon;
+                if (current.TryGetValue(original.Key, out icon) && ReferenceEquals(icon, original.Value) &&
+                    fingerprints[original.Key].SequenceEqual(Util.HashData(icon.ImageDataPng)))
+                    unchanged.Add(original.Key);
+            }
+            return unchanged;
+        }
 
         public static readonly RunChangeSet Empty = new RunChangeSet();
 
@@ -109,12 +146,14 @@ namespace KeeFetch.Batch
                 return 0;
 
             var members = new HashSet<PwEntry>(db.RootGroup.GetEntries(true));
+            var unchanged = UnchangedIcons(db);
             int restored = 0;
             for (int i = changes.Count - 1; i >= 0; i--)
             {
                 AppliedIconChange change = changes[i];
                 PwEntry entry = change.Entry;
-                if (!members.Contains(entry) || !entry.CustomIconUuid.Equals(change.NewIconUuid))
+                if (!members.Contains(entry) || !entry.CustomIconUuid.Equals(change.NewIconUuid) ||
+                    !unchanged.Contains(change.NewIconUuid) || !unchanged.Contains(change.PreviousIconUuid))
                     continue;
 
                 entry.CustomIconUuid = change.PreviousIconUuid;
@@ -131,21 +170,15 @@ namespace KeeFetch.Batch
             var unused = new List<PwUuid>();
             if (addedIconUuids.Count > 0)
             {
-                // Single O(N) pass over existing icons and the entry/history tree
-                // instead of traversing the entire database once per added icon.
-                var existingIcons = new HashSet<PwUuid>();
-                foreach (PwCustomIcon customIcon in db.CustomIcons)
-                {
-                    if (customIcon != null && customIcon.Uuid != null)
-                        existingIcons.Add(customIcon.Uuid);
-                }
-
+                // Entry.Touch can notify other plugins. Check the icon identities again
+                // before deleting any additions and walk the entry/history tree only once.
+                if (restored > 0) unchanged = UnchangedIcons(db);
                 var inUseIcons = CollectInUseCustomIconUuids(db);
                 var seenAdded = new HashSet<PwUuid>();
                 foreach (PwUuid iconUuid in addedIconUuids)
                 {
                     if (iconUuid != null && seenAdded.Add(iconUuid) &&
-                        existingIcons.Contains(iconUuid) && !inUseIcons.Contains(iconUuid))
+                        unchanged.Contains(iconUuid) && !inUseIcons.Contains(iconUuid))
                     {
                         unused.Add(iconUuid);
                     }
@@ -162,6 +195,8 @@ namespace KeeFetch.Batch
             if (restored > 0 || unused.Count > 0) db.Modified = true;
             changes.Clear();
             addedIconUuids.Clear();
+            originals.Clear();
+            fingerprints.Clear();
             return restored;
         }
 

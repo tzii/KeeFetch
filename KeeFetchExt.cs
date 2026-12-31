@@ -212,6 +212,8 @@ namespace KeeFetch
         {
             if (!EnsureDbOpen()) return;
 
+            PwDatabase selected = host.Database;
+            PwGroup root = selected.RootGroup;
             PwEntry[] entries = host.MainWindow.GetSelectedEntries();
             if (entries == null || entries.Length == 0)
             {
@@ -221,13 +223,15 @@ namespace KeeFetch
 
             // Entries the user picked are always fetched, even when they
             // already have a custom icon: replacing it is the point.
-            await RunDownloadAsync(entries, false);
+            await RunDownloadAsync(selected, root, entries, false);
         }
 
         private async void OnDownloadGroup(object sender, EventArgs e)
         {
             if (!EnsureDbOpen()) return;
 
+            PwDatabase selected = host.Database;
+            PwGroup root = selected.RootGroup;
             PwGroup group = host.MainWindow.GetSelectedGroup();
             if (group == null)
             {
@@ -235,7 +239,7 @@ namespace KeeFetch
                 return;
             }
 
-            PwEntry[] entries = CollectEntries(host.Database, group);
+            PwEntry[] entries = CollectEntries(selected, group);
             if (entries.Length == 0)
             {
                 MessageService.ShowInfo(string.Format(
@@ -250,14 +254,16 @@ namespace KeeFetch
             string scope = string.Format("in '{0}' and its subgroups", group.Name);
             if (!ConfirmBulkRun(entries, skipExisting, scope)) return;
 
-            await RunDownloadAsync(entries, skipExisting);
+            await RunDownloadAsync(selected, root, entries, skipExisting);
         }
 
         private async void OnDownloadAllEntries(object sender, EventArgs e)
         {
             if (!EnsureDbOpen()) return;
 
-            PwEntry[] entries = CollectEntries(host.Database, host.Database.RootGroup);
+            PwDatabase selected = host.Database;
+            PwGroup root = selected.RootGroup;
+            PwEntry[] entries = CollectEntries(selected, root);
             if (entries.Length == 0)
             {
                 MessageService.ShowInfo("The database has no entries outside the Recycle Bin.");
@@ -269,7 +275,7 @@ namespace KeeFetch
             bool skipExisting = Config.SkipExistingIcons;
             if (!ConfirmBulkRun(entries, skipExisting, "in this database")) return;
 
-            await RunDownloadAsync(entries, skipExisting);
+            await RunDownloadAsync(selected, root, entries, skipExisting);
         }
 
         /// <summary>
@@ -418,10 +424,18 @@ namespace KeeFetch
             return true;
         }
 
-        private async Task RunDownloadAsync(PwEntry[] entries, bool skipExistingCustomIcons)
+        private async Task RunDownloadAsync(PwDatabase selected, PwGroup root, PwEntry[] entries,
+            bool skipExistingCustomIcons)
         {
             if (!EnsureFirstRunDisclosure())
                 return;
+
+            // First-run disclosure and bulk confirmation both pump the KeePass UI.
+            if (host.Database != selected || !selected.IsOpen || selected.RootGroup != root)
+            {
+                MessageService.ShowWarning("The selected database is no longer active.");
+                return;
+            }
 
             if (System.Threading.Interlocked.CompareExchange(ref activeDownloadJob, 1, 0) != 0)
             {

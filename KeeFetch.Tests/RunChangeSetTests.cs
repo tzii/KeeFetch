@@ -207,7 +207,10 @@ namespace KeeFetch.Tests
                 {
                     typeof(FaviconDialog).GetField("cts", BindingFlags.Instance | BindingFlags.NonPublic)
                         .SetValue(dialog, cancel);
-                    Task work = dialog.DoWork(null, cancel.Token);
+                    var db = NewDatabase();
+                    foreach (var entry in entries) db.RootGroup.AddEntry(entry, true);
+                    dialog.CaptureEntries(db);
+                    Task work = dialog.DoWork(cancel.Token);
                     Task deadline = Task.Delay(TimeSpan.FromSeconds(10));
                     try
                     {
@@ -278,7 +281,10 @@ namespace KeeFetch.Tests
             config.UseTitleField = false;
             var dialog = new FaviconDialog(null, config, new[] { entry }, skipExisting);
             Invoke(dialog, "ResetRunState");
-            dialog.DoWork(null, CancellationToken.None).GetAwaiter().GetResult();
+            var db = NewDatabase();
+            db.RootGroup.AddEntry(entry, true);
+            dialog.CaptureEntries(db);
+            dialog.DoWork(CancellationToken.None).GetAwaiter().GetResult();
 
             progress = dialog.GetProgressSnapshot(true);
             BatchEntryOutcome[] outcomes = GetOutcomes(dialog);
@@ -325,7 +331,7 @@ namespace KeeFetch.Tests
                 new object[]
                 {
                     0, entry, Util.HashData(png), png, "example.com", IconTier.SiteCanonical,
-                    false, "https://example.com/", "direct-site", 10L, string.Empty
+                    false, "https://example.com/", "direct-site", 10L, string.Empty, string.Empty
                 });
 
             MethodInfo apply = typeof(FaviconDialog).GetMethod("ApplyIconUpdate",

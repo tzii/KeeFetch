@@ -56,8 +56,8 @@ namespace KeeFetch
                 var proposal = row.Proposal;
                 var provider = FetchProfileCatalog.FindProvider(proposal.ProviderId);
                 var source = provider == null ? proposal.ProviderId : provider.DisplayName;
-                var item = new ListViewItem(string.IsNullOrEmpty(proposal.EntryTitle)
-                    ? "(untitled)" : proposal.EntryTitle) { Checked = row.Approved, Tag = row };
+                var item = new ListViewItem(string.IsNullOrEmpty(row.Title)
+                    ? "(untitled)" : row.Title) { Checked = row.Approved, Tag = row };
                 item.SubItems.Add(proposal.IconHost);
                 item.SubItems.Add(source + (proposal.WasSyntheticFallback ? " (generated)" : ""));
                 item.SubItems.Add(row.AffectedCount.ToString());

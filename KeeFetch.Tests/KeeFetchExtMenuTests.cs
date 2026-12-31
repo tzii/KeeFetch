@@ -51,6 +51,39 @@ namespace KeeFetch.Tests
         }
 
         [TestMethod]
+        public void BulkConfirmationCannotAddNewEntriesOrIncludeNewlyRecycledGroups()
+        {
+            var db = new PwDatabase();
+            db.New(new IOConnectionInfo(), new CompositeKey());
+            var bin = new PwGroup(true, true, "Recycle Bin", PwIcon.TrashBin);
+            var folder = new PwGroup(true, true, "Work", PwIcon.Folder);
+            db.RootGroup.AddGroup(bin, true);
+            db.RootGroup.AddGroup(folder, true);
+            db.RecycleBinUuid = bin.Uuid;
+            var kept = AddEntry(db.RootGroup, "Kept");
+            var moved = AddEntry(folder, "Moved");
+            var selected = KeeFetchExt.CollectEntries(db, db.RootGroup);
+            db.RootGroup.Groups.Remove(folder);
+            bin.AddGroup(folder, true);
+            AddEntry(db.RootGroup, "Added while confirming");
+            CollectionAssert.AreEqual(new[] { kept },
+                KeeFetchExt.RecheckBulkEntries(db, db.RootGroup, selected, false));
+            Assert.AreEqual(0, KeeFetchExt.RecheckBulkEntries(db, folder, new[] { moved }, false).Length);
+            CollectionAssert.AreEqual(new[] { moved },
+                KeeFetchExt.RecheckBulkEntries(db, bin, new[] { moved }, true));
+        }
+
+        [TestMethod]
+        public void PartialUndoReportsHowManyEntriesAndIconsPreventedRestoration()
+        {
+            string partial = KeeFetchExt.UndoMessage(2, 1, 3);
+            StringAssert.Contains(partial, "2 of 6");
+            StringAssert.Contains(partial, "1 entry");
+            StringAssert.Contains(partial, "3 entries");
+            StringAssert.Contains(partial, "missing");
+        }
+
+        [TestMethod]
         public void BulkConfirmation_NamesProfileContactsAndSkippedIcons()
         {
             var config = new Configuration(new AceCustomConfig());

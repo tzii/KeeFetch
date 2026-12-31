@@ -13,6 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - In every profile, Direct Site blocks public pages from requesting private-address icons and manifests. Entries with scoped IPv6 addresses are skipped to avoid losing the interface identifier.
 - Optional **Review first** in Downloads. Compare icons and their sources before applying only checked entries. Cancel discards the proposals. Undo covers the changes you accepted.
 
+### Fixed
+
+- Both download modes verify the original image, vault membership and captured entry details. Bulk downloads skip entries moved into the Recycle Bin during confirmation.
+- Undo accepts synchronized copies of the original image and explains partial restores. It deletes only unchanged, unused icons it added, tracks those removals for synchronization and preserves unrelated missing icon references.
+- Review respects late cancellation and releases raw provider images after selection.
+
 ## [1.4.2] - 2026-12-29
 
 ### Changed

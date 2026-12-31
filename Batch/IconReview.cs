@@ -6,7 +6,7 @@ using KeePassLib;
 
 namespace KeeFetch.Batch
 {
-    /// <summary>One opt-in review. Only the UI thread reads the vault or changes approval.</summary>
+    /// <summary>Entry snapshots shared by immediate and reviewed runs. Only the UI thread reads the vault.</summary>
     internal sealed class IconReview
     {
         internal const int MaxEntries = 5000;
@@ -21,7 +21,35 @@ namespace KeeFetch.Batch
         {
             database = db;
             root = db.RootGroup;
-            items = entries.Select(entry => entry == null ? null : new Item(entry, db)).ToArray();
+            // Reject foreign objects before reading even their title or resolving references.
+            var positions = new Dictionary<PwEntry, uint>();
+            foreach (PwGroup group in root.GetGroups(true).Concat(new[] { root }))
+            {
+                for (uint i = 0; i < group.Entries.UCount; ++i)
+                {
+                    PwEntry entry = group.Entries.GetAt(i);
+                    if (entry.ParentGroup == group) positions[entry] = i;
+                }
+            }
+            var icons = RunChangeSet.IndexIcons(db);
+            var fingerprints = new Dictionary<PwUuid, byte[]>();
+            items = entries.Select(entry =>
+            {
+                if (entry == null || !positions.ContainsKey(entry)) return null;
+                PwUuid id = entry.CustomIconUuid;
+                PwCustomIcon icon;
+                byte[] fingerprint;
+                if (!fingerprints.TryGetValue(id, out fingerprint) &&
+                    icons.TryGetValue(id, out icon) && icon != null)
+                    fingerprints[id] = fingerprint = Util.HashData(icon.ImageDataPng);
+                return new Item(entry, db, positions[entry], fingerprint);
+            }).ToArray();
+        }
+
+        /// <summary>Use the captured address on the worker, even during a transient edit.</summary>
+        internal Item Snapshot(int index)
+        {
+            return items[index];
         }
 
         /// <summary>Charge one normalized image per target, even when many entries share it.</summary>
@@ -30,20 +58,14 @@ namespace KeeFetch.Batch
             return Interlocked.Add(ref bytes, length) <= MaxBytes;
         }
 
-        /// <summary>A reopened database can reuse the same database object with a different root.</summary>
-        internal bool IsActive(PwDatabase active)
-        {
-            return database == active && database.IsOpen && database.RootGroup == root;
-        }
-
         /// <summary>Build rows in original order and withhold stale and unchanged entries.</summary>
         internal IList<Item> Prepare(IEnumerable<FaviconDialog.PendingIconUpdate> pending)
         {
-            var members = Members();
+            var icons = RunChangeSet.IndexIcons(database);
             foreach (var update in pending)
             {
                 Item item = items[update.EntryIndex];
-                if (item.IsCurrent(members, database) &&
+                if (item != null && item.IsCurrent(root, database) && item.MatchesOriginal(icons) &&
                     !update.Entry.CustomIconUuid.Equals(new PwUuid(update.IconHash)))
                     item.Proposal = update;
             }
@@ -60,18 +82,13 @@ namespace KeeFetch.Batch
             return rows;
         }
 
-        /// <summary>Use object identity so deleting and replacing an entry cannot transfer approval.</summary>
-        internal HashSet<PwEntry> Members()
-        {
-            return new HashSet<PwEntry>(root.GetEntries(true));
-        }
-
-        /// <summary>Revalidate after the modal review, immediately before the guarded write.</summary>
-        internal string SkipReason(int index, HashSet<PwEntry> members)
+        /// <summary>Revalidate each entry immediately before the guarded write.</summary>
+        internal string SkipReason(int index, bool requireApproval = true)
         {
             Item item = items[index];
-            if (!item.IsCurrent(members, database))
+            if (item == null || !item.IsCurrent(root, database))
                 return "Entry changed or was removed during the download or review.";
+            if (!requireApproval) return null;
             if (item.Proposal == null)
                 return "No icon change to review.";
             return item.Approved ? null : "Excluded during review.";
@@ -82,36 +99,69 @@ namespace KeeFetch.Batch
         {
             private readonly PwEntry entry;
             private readonly PwGroup parent;
+            private readonly uint position;
+            private readonly bool recycled;
             private readonly DateTime modified;
-            private readonly string title;
+            internal string Title { get; private set; }
             private readonly string url;
             private readonly string resolvedUrl;
             private readonly PwUuid customIcon;
+            private readonly byte[] originalFingerprint;
             private readonly PwIcon icon;
 
             internal FaviconDialog.PendingIconUpdate Proposal { get; set; }
+            internal string Address { get { return resolvedUrl ?? url; } }
+            internal bool HasCustomIcon { get { return !customIcon.Equals(PwUuid.Zero); } }
             internal bool Approved { get; set; }
             internal int AffectedCount { get; set; }
 
-            internal Item(PwEntry entry, PwDatabase db)
+            internal Item(PwEntry entry, PwDatabase db, uint position, byte[] fingerprint)
             {
                 this.entry = entry;
+                this.position = position;
                 parent = entry.ParentGroup;
+                recycled = KeeFetchExt.IsInGroup(parent, db.RecycleBinUuid);
                 modified = entry.LastModificationTime;
-                title = entry.Strings.ReadSafe(PwDefs.TitleField);
+                Title = entry.Strings.ReadSafe(PwDefs.TitleField);
                 url = entry.Strings.ReadSafe(PwDefs.UrlField);
                 if (url.Contains("{REF:"))
                     resolvedUrl = Util.ResolveEntryUrl(entry, db);
                 customIcon = entry.CustomIconUuid;
+                originalFingerprint = fingerprint;
                 icon = entry.IconId;
                 Approved = true;
             }
 
-            internal bool IsCurrent(HashSet<PwEntry> members, PwDatabase db)
+            internal bool MatchesOriginal(Dictionary<PwUuid, PwCustomIcon> icons)
             {
-                return members.Contains(entry) && entry.ParentGroup == parent &&
+                PwCustomIcon current;
+                return !HasCustomIcon || (originalFingerprint != null &&
+                    icons.TryGetValue(customIcon, out current) && current != null &&
+                    originalFingerprint.SequenceEqual(Util.HashData(current.ImageDataPng)));
+            }
+
+            // Removal can leave ParentGroup set. Verify the actual links all the way
+            // to the selected root, using the original slot for the common case.
+            private bool IsMember(PwGroup root)
+            {
+                if (entry.ParentGroup != parent ||
+                    ((position >= parent.Entries.UCount || parent.Entries.GetAt(position) != entry) &&
+                        parent.Entries.IndexOf(entry) < 0))
+                    return false;
+                for (PwGroup group = parent; group != root; group = group.ParentGroup)
+                {
+                    if (group.ParentGroup == null || group.ParentGroup.Groups.IndexOf(group) < 0)
+                        return false;
+                }
+                return true;
+            }
+
+            internal bool IsCurrent(PwGroup root, PwDatabase db)
+            {
+                return db.RootGroup == root && IsMember(root) &&
+                    recycled == KeeFetchExt.IsInGroup(parent, db.RecycleBinUuid) &&
                     entry.LastModificationTime == modified && entry.CustomIconUuid.Equals(customIcon) &&
-                    entry.IconId == icon && entry.Strings.ReadSafe(PwDefs.TitleField) == title &&
+                    entry.IconId == icon && entry.Strings.ReadSafe(PwDefs.TitleField) == Title &&
                     entry.Strings.ReadSafe(PwDefs.UrlField) == url &&
                     (resolvedUrl == null || Util.ResolveEntryUrl(entry, db) == resolvedUrl);
             }

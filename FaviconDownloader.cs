@@ -70,6 +70,7 @@ namespace KeeFetch
             new ConcurrentDictionary<string, Lazy<Task<ProviderLookupOutcome>>>(StringComparer.OrdinalIgnoreCase);
 
         internal static readonly TimeSpan NegativeCacheTtl = TimeSpan.FromMinutes(2);
+        private readonly bool retainProviderImages;
         private const int MinProviderSliceMs = 1000;
 
         /// <summary>Configured cap for a single Google Play store lookup.</summary>
@@ -79,6 +80,7 @@ namespace KeeFetch
         {
             this.config = config;
             this.policy = FetchExecutionPolicy.Resolve(config);
+            retainProviderImages = !config.ReviewFirst;
             this.policyFingerprint = this.policy.Fingerprint();
         }
 
@@ -817,13 +819,15 @@ namespace KeeFetch
 
             // Cache only definitive outcomes (hits or ordinary misses); transient
             // timeouts and errors must never poison later entries.
-            if (providerOutcome == "candidate" || providerOutcome == "empty")
+            // Review budgets normalized winners only. Keep coalescing in-flight
+            // requests, but release raw candidates when selection finishes.
+            if ((retainProviderImages && providerOutcome == "candidate") || providerOutcome == "empty")
                 providerCandidateCache[cacheKey] = storedList;
 
             return new ProviderLookupOutcome(storedList, providerOutcome, true);
         }
 
-        private static IconCandidate CloneCandidate(IconCandidate source)
+        private static IconCandidate CloneCandidate(IconCandidate source, bool includeImages = true)
         {
             if (source == null)
                 return null;
@@ -834,8 +838,8 @@ namespace KeeFetch
                 TargetHost = source.TargetHost,
                 SourceUrl = source.SourceUrl,
                 Tier = source.Tier,
-                RawData = source.RawData,
-                NormalizedPngData = source.NormalizedPngData,
+                RawData = includeImages ? source.RawData : null,
+                NormalizedPngData = includeImages ? source.NormalizedPngData : null,
                 OriginalFormat = source.OriginalFormat,
                 Width = source.Width,
                 Height = source.Height,
@@ -1089,8 +1093,10 @@ namespace KeeFetch
                 AttemptedProviders = result.AttemptedProviders != null
                     ? result.AttemptedProviders.ToList()
                     : new List<string>(),
+                // A miss only needs rejection metadata for diagnostics. Keeping
+                // the rejected payloads here would bypass the review budget.
                 RejectedCandidates = result.RejectedCandidates != null
-                    ? result.RejectedCandidates.ToList()
+                    ? result.RejectedCandidates.Select(c => CloneCandidate(c, false)).ToList()
                     : new List<IconCandidate>()
             };
         }

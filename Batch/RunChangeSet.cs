@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using KeePassLib;
 using KeePassLib.Delegates;
 
@@ -34,13 +35,77 @@ namespace KeeFetch.Batch
     /// </summary>
     internal sealed class RunChangeSet
     {
+        private sealed class Addition
+        {
+            internal PwCustomIcon Icon;
+            internal string Name;
+            internal DateTime Modified;
+        }
+
         private readonly List<AppliedIconChange> changes = new List<AppliedIconChange>();
-        private readonly List<PwUuid> addedIconUuids = new List<PwUuid>();
+        private readonly Dictionary<PwUuid, Addition> additions = new Dictionary<PwUuid, Addition>();
+        private Dictionary<PwUuid, DateTime> deletions;
+        private readonly Dictionary<PwUuid, byte[]> fingerprints = new Dictionary<PwUuid, byte[]>();
+
+        /// <summary>A duplicate UUID is ambiguous even if one of its images matches.</summary>
+        internal static Dictionary<PwUuid, PwCustomIcon> IndexIcons(PwDatabase db)
+        {
+            var icons = new Dictionary<PwUuid, PwCustomIcon>();
+            foreach (PwCustomIcon icon in db.CustomIcons)
+            {
+                if (icon != null && icon.Uuid != null)
+                    icons[icon.Uuid] = icons.ContainsKey(icon.Uuid) ? null : icon;
+            }
+            return icons;
+        }
+
+        internal int SkippedEntries { get; private set; }
+        internal int SkippedIcons { get; private set; }
+
+        // Retain one fingerprint per distinct icon, never a PNG copy per entry.
+        internal void RememberIcon(PwCustomIcon icon)
+        {
+            if (icon == null || fingerprints.ContainsKey(icon.Uuid)) return;
+            fingerprints.Add(icon.Uuid, Util.HashData(icon.ImageDataPng));
+        }
+
+        // Synchronization can clone a custom icon. A unique ID with the same
+        // image is sufficient for restoration. Deletion also requires ownership.
+        private HashSet<PwUuid> MatchingImages(PwDatabase db)
+        {
+            var current = IndexIcons(db);
+            var matching = new HashSet<PwUuid> { PwUuid.Zero };
+            foreach (var original in fingerprints)
+            {
+                PwCustomIcon icon;
+                if (current.TryGetValue(original.Key, out icon) && icon != null &&
+                    original.Value.SequenceEqual(Util.HashData(icon.ImageDataPng)))
+                    matching.Add(original.Key);
+            }
+            return matching;
+        }
 
         public static readonly RunChangeSet Empty = new RunChangeSet();
 
         /// <summary>The database the changes were made in, or null when nothing changed.</summary>
-        public PwDatabase Database { get; internal set; }
+        public PwDatabase Database { get; private set; }
+        private PwGroup root;
+
+        /// <summary>Bind changes to the open vault, even when KeePass reuses the database object.</summary>
+        internal void MarkModified(PwDatabase db)
+        {
+            if (Database == null)
+            {
+                Database = db;
+                root = db.RootGroup;
+            }
+            db.Modified = true;
+        }
+
+        internal bool IsCurrent(PwDatabase db)
+        {
+            return db != null && db == Database && db.IsOpen && db.RootGroup == root;
+        }
 
         public IList<AppliedIconChange> Changes
         {
@@ -49,12 +114,12 @@ namespace KeeFetch.Batch
 
         public IList<PwUuid> AddedIconUuids
         {
-            get { return addedIconUuids.AsReadOnly(); }
+            get { return additions.Keys.ToList().AsReadOnly(); }
         }
 
         public bool HasChanges
         {
-            get { return changes.Count > 0 || addedIconUuids.Count > 0; }
+            get { return changes.Count > 0 || additions.Count > 0; }
         }
 
         internal void RecordChange(AppliedIconChange change)
@@ -67,14 +132,40 @@ namespace KeeFetch.Batch
             changes.Add(change);
         }
 
-        internal void RecordAddedIcon(PwUuid iconUuid)
+        // KDBX persists whole seconds and deletion wins ties. A re-download
+        // reuses the same content ID and must be newer than its last deletion.
+        internal DateTime NewIconTime(PwDatabase db, PwUuid id)
         {
-            if (iconUuid == null)
-                throw new ArgumentNullException("iconUuid");
+            if (deletions == null)
+            {
+                deletions = new Dictionary<PwUuid, DateTime>();
+                foreach (PwDeletedObject record in db.DeletedObjects)
+                {
+                    DateTime previous;
+                    if (!deletions.TryGetValue(record.Uuid, out previous) || record.DeletionTime > previous)
+                        deletions[record.Uuid] = record.DeletionTime;
+                }
+            }
+
+            DateTime now = DateTime.UtcNow;
+            DateTime deleted;
+            if (deletions.TryGetValue(id, out deleted) &&
+                deleted.Ticks / TimeSpan.TicksPerSecond >= now.Ticks / TimeSpan.TicksPerSecond)
+                return deleted.AddSeconds(1);
+            return now;
+        }
+
+        internal void RecordAddedIcon(PwCustomIcon icon, DateTime modified)
+        {
+            if (icon == null)
+                throw new ArgumentNullException("icon");
             if (object.ReferenceEquals(this, Empty))
                 throw new InvalidOperationException("The empty change set is read-only.");
 
-            addedIconUuids.Add(iconUuid);
+            additions[icon.Uuid] = new Addition
+            {
+                Icon = icon, Name = FaviconDialog.ReadIconName(icon), Modified = modified
+            };
         }
 
         /// <summary>
@@ -88,13 +179,27 @@ namespace KeeFetch.Batch
             if (db == null)
                 throw new ArgumentNullException("db");
 
+            if (!IsCurrent(db))
+                return 0;
+
+            var members = new HashSet<PwEntry>(db.RootGroup.GetEntries(true));
+            var matching = MatchingImages(db);
+            SkippedEntries = SkippedIcons = 0;
             int restored = 0;
             for (int i = changes.Count - 1; i >= 0; i--)
             {
                 AppliedIconChange change = changes[i];
                 PwEntry entry = change.Entry;
-                if (!entry.CustomIconUuid.Equals(change.NewIconUuid))
+                if (!members.Contains(entry) || !entry.CustomIconUuid.Equals(change.NewIconUuid))
+                {
+                    SkippedEntries++;
                     continue;
+                }
+                if (!matching.Contains(change.NewIconUuid) || !matching.Contains(change.PreviousIconUuid))
+                {
+                    SkippedIcons++;
+                    continue;
+                }
 
                 entry.CustomIconUuid = change.PreviousIconUuid;
                 if (change.HistoryBackup != null)
@@ -107,60 +212,37 @@ namespace KeeFetch.Batch
                 restored++;
             }
 
-            var unused = new List<PwUuid>();
-            if (addedIconUuids.Count > 0)
-            {
-                // Single O(N) pass over existing icons and the entry/history tree
-                // instead of traversing the entire database once per added icon.
-                var existingIcons = new HashSet<PwUuid>();
-                foreach (PwCustomIcon customIcon in db.CustomIcons)
-                {
-                    if (customIcon != null && customIcon.Uuid != null)
-                        existingIcons.Add(customIcon.Uuid);
-                }
-
-                var inUseIcons = CollectInUseCustomIconUuids(db);
-                var seenAdded = new HashSet<PwUuid>();
-                foreach (PwUuid iconUuid in addedIconUuids)
-                {
-                    if (iconUuid != null && seenAdded.Add(iconUuid) &&
-                        existingIcons.Contains(iconUuid) && !inUseIcons.Contains(iconUuid))
-                    {
-                        unused.Add(iconUuid);
-                    }
-                }
-            }
-
-            if (unused.Count > 0)
-            {
-                uint firstNewRecord = db.DeletedObjects.UCount;
-                db.DeleteCustomIcons(unused);
-                RemoveDeletionRecords(db, unused, firstNewRecord);
-            }
-
+            if (restored > 0) db.Modified = true;
+            if (additions.Count > 0) RemoveUnusedAdditions(db);
             changes.Clear();
-            addedIconUuids.Clear();
+            additions.Clear();
+            fingerprints.Clear();
+            deletions = null;
             return restored;
         }
 
-        /// <summary>
-        /// DeleteCustomIcons records each icon as deleted, so the next
-        /// synchronization removes it from other copies too. Icon ids are
-        /// content hashes: a later run that downloads the same image recreates
-        /// the same id, and that record would strip it again at the next
-        /// synchronization. These icons were added by the run being undone, so
-        /// no record is kept. At worst an unused icon returns from a copy that
-        /// was synchronized before the undo.
-        /// </summary>
-        private static void RemoveDeletionRecords(PwDatabase db, List<PwUuid> iconUuids,
-            uint firstNewRecord)
+        private void RemoveUnusedAdditions(PwDatabase db)
         {
-            var removedSet = new HashSet<PwUuid>(iconUuids);
-            for (uint i = db.DeletedObjects.UCount; i > firstNewRecord; i--)
+            // KeePass DeleteCustomIcons also repairs every dangling reference in
+            // the vault. Limit this operation to verified additions from this run.
+            var matching = MatchingImages(db);
+            var inUse = CollectInUseCustomIconUuids(db);
+            DateTime now = DateTime.UtcNow;
+            int removed = db.CustomIcons.RemoveAll(icon =>
             {
-                if (removedSet.Contains(db.DeletedObjects.GetAt(i - 1).Uuid))
-                    db.DeletedObjects.RemoveAt(i - 1);
-            }
+                Addition added;
+                if (icon == null || !additions.TryGetValue(icon.Uuid, out added) ||
+                    !ReferenceEquals(icon, added.Icon) || !matching.Contains(icon.Uuid) ||
+                    added.Name != FaviconDialog.ReadIconName(icon) || inUse.Contains(icon.Uuid))
+                    return false;
+
+                // Preserve KeePass synchronization semantics even for a re-download
+                // immediately followed by Undo.
+                db.DeletedObjects.Add(new PwDeletedObject(icon.Uuid,
+                    added.Modified > now ? added.Modified : now));
+                return true;
+            });
+            if (removed > 0) db.Modified = db.UINeedsIconUpdate = true;
         }
 
         private static HashSet<PwUuid> CollectInUseCustomIconUuids(PwDatabase db)

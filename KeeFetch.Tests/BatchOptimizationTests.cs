@@ -300,6 +300,51 @@ namespace KeeFetch.Tests
         }
 
         [TestMethod]
+        public async Task ReviewMissKeepsRejectionEvidenceWithoutCachingImagePayloads()
+        {
+            var handler = new CountingHandler((req, ct) =>
+            {
+                if (req.RequestUri.AbsolutePath == "/")
+                    return Task.FromResult(OkText(req, "<link rel='icon' href='/only.svg'>"));
+                if (req.RequestUri.AbsolutePath == "/only.svg")
+                    return Task.FromResult(OkText(req, "<svg></svg>", "image/svg+xml"));
+                return Task.FromResult(Status(req, HttpStatusCode.NotFound));
+            });
+            SharedHttp.ReplaceClientForTests(new HttpClient(handler));
+            var config = new Configuration(new AceCustomConfig()) { FetchProfileId = "privacy", ReviewFirst = true };
+            var downloader = new FaviconDownloader(config);
+            const string address = "https://svg-only.example";
+            var first = await downloader.DownloadAsync(address);
+            Assert.AreEqual(FaviconStatus.NotFound, first.Status);
+            Assert.IsNotNull(first.RejectedCandidates.Single().RawData);
+            var cached = await downloader.DownloadAsync(address);
+            StringAssert.Contains(cached.DiagnosticsSummary, "negative-cache-hit");
+            var rejected = cached.RejectedCandidates.Single();
+            StringAssert.Contains(rejected.Notes, "SVG");
+            Assert.IsNull(rejected.RawData);
+            Assert.IsNull(rejected.NormalizedPngData);
+        }
+
+        [TestMethod]
+        public async Task ReviewDoesNotRetainRawProviderImagesAfterStagingWinners()
+        {
+            var handler = new CountingHandler((req, ct) => Task.FromResult(
+                req.RequestUri.Host == "www.google.com"
+                    ? OkBytes(req, quadrantPng192)
+                    : Status(req, HttpStatusCode.NotFound)));
+            SharedHttp.ReplaceClientForTests(new HttpClient(handler));
+            var config = new Configuration(new AceCustomConfig()) { FetchProfileId = "everyday", ReviewFirst = true };
+            var downloader = new FaviconDownloader(config);
+            var result = await downloader.DownloadAsync("https://review.example");
+            Assert.AreEqual(FaviconStatus.Success, result.Status);
+            var cache = (System.Collections.IDictionary)typeof(FaviconDownloader)
+                .GetField("providerCandidateCache", BindingFlags.Instance | BindingFlags.NonPublic)
+                .GetValue(downloader);
+            foreach (System.Collections.ICollection candidates in cache.Values)
+                Assert.AreEqual(0, candidates.Count, "Raw provider responses bypass the staged PNG budget.");
+        }
+
+        [TestMethod]
         public async Task ThirdPartyProviderCache_DeduplicatesHttpAndHttpsWithinInstance_AndIsolatesInstances()
         {
             var handler = new CountingHandler((req, ct) =>
@@ -460,7 +505,8 @@ namespace KeeFetch.Tests
             var dialog = new FaviconDialog(null, config, entries, false);
             typeof(FaviconDialog).GetMethod("ResetRunState", BindingFlags.Instance | BindingFlags.NonPublic)
                 .Invoke(dialog, null);
-            await dialog.DoWork(db, CancellationToken.None);
+            dialog.CaptureEntries(db);
+            await dialog.DoWork(CancellationToken.None);
             Assert.AreEqual(2, handler.RequestsForHost("play.google.com"));
             Assert.AreEqual(1, handler.UrlCounts["https://web.example/"]);
         }
@@ -540,7 +586,8 @@ namespace KeeFetch.Tests
             typeof(FaviconDialog).GetMethod("ResetRunState", BindingFlags.Instance | BindingFlags.NonPublic)
                 .Invoke(dialog, null);
 
-            await dialog.DoWork(db, CancellationToken.None);
+            dialog.CaptureEntries(db);
+            await dialog.DoWork(CancellationToken.None);
 
             // Apply all queued icon updates and verify Undo removes every added icon.
             var pendingField = typeof(FaviconDialog).GetField("pendingIconUpdates", BindingFlags.Instance | BindingFlags.NonPublic);
@@ -607,7 +654,7 @@ namespace KeeFetch.Tests
                 {
                     i, entries[i], fakeHash, quadrantPng64, "site" + (i % 100) + ".example",
                     IconSelection.IconTier.SiteCanonical, false, "https://site" + (i % 100) + ".example/",
-                    "direct-site", 5L, string.Empty
+                    "direct-site", 5L, string.Empty, "E" + i
                 });
                 applyMethod.Invoke(dialog, new object[] { db, pending });
             }
@@ -624,7 +671,9 @@ namespace KeeFetch.Tests
             Assert.AreEqual(200, restored);
             Assert.AreEqual(1, db.CustomIcons.Count, "Only the icon still used by an unrelated entry may remain.");
             Assert.AreEqual(0, db.GetCustomIconIndex(keptIconUuid));
-            Assert.AreEqual(0u, db.DeletedObjects.UCount, "Undone icons must not leave deletion records.");
+            Assert.AreEqual(99u, db.DeletedObjects.UCount);
+            Assert.AreEqual(99, db.DeletedObjects.Select(item => item.Uuid).Distinct().Count());
+            Assert.IsFalse(db.DeletedObjects.Any(item => item.Uuid.Equals(keptIconUuid)));
         }
 
         [TestMethod]

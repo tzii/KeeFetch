@@ -24,6 +24,7 @@
     <!-- Root .cs files (explicitly listed for PLGX compatibility) -->
     <Compile Include="AndroidAppMapper.cs" />
     <Compile Include="Configuration.cs" />
+    <Compile Include="IconReviewForm.cs" />
     <Compile Include="CompletionForm.cs" />
     <Compile Include="CompletionForm.Designer.cs" />
     <Compile Include="FaviconDialog.cs" />
@@ -52,6 +53,7 @@
     <Compile Include="Batch\BatchProgressSnapshot.cs" />
     <Compile Include="Batch\BatchRunResult.cs" />
     <Compile Include="Batch\DiagnosticsReport.cs" />
+    <Compile Include="Batch\IconReview.cs" />
     <Compile Include="Batch\RunChangeSet.cs" />
     <!-- Settings folder -->
     <Compile Include="Settings\SettingsDraft.cs" />

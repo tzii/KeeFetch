@@ -11,11 +11,11 @@ namespace KeeFetch.Batch
             int errorCount,
             bool cancellationRequested,
             bool isComplete,
-            string detail)
+            string detail, int awaitingReview = 0)
         {
             TotalCount = totalCount;
             // Use the same readings for the prefix and breakdown while workers finish.
-            ProcessedCount = updatedCount + skippedCount + notFoundCount + invalidInputCount + errorCount;
+            ProcessedCount = updatedCount + skippedCount + notFoundCount + invalidInputCount + errorCount + awaitingReview;
             UpdatedCount = updatedCount;
             SkippedCount = skippedCount;
             NotFoundCount = notFoundCount;

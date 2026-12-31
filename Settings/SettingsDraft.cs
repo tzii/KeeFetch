@@ -55,6 +55,7 @@ namespace KeeFetch.Settings
         public bool PrefixUrls { get; set; }
         public bool UseTitleField { get; set; }
         public bool SkipExistingIcons { get; set; }
+        public bool ReviewFirst { get; set; }
         public bool AutoSave { get; set; }
         public bool AllowSelfSignedCerts { get; set; }
         public bool UseThirdPartyFallbacks { get; set; }
@@ -74,6 +75,7 @@ namespace KeeFetch.Settings
             draft.PrefixUrls = config.PrefixUrls;
             draft.UseTitleField = config.UseTitleField;
             draft.SkipExistingIcons = config.SkipExistingIcons;
+            draft.ReviewFirst = config.ReviewFirst;
             draft.AutoSave = config.AutoSave;
             draft.AllowSelfSignedCerts = config.AllowSelfSignedCerts;
             draft.UseThirdPartyFallbacks = config.UseThirdPartyFallbacks;
@@ -214,6 +216,7 @@ namespace KeeFetch.Settings
             config.PrefixUrls = PrefixUrls;
             config.UseTitleField = UseTitleField;
             config.SkipExistingIcons = SkipExistingIcons;
+            config.ReviewFirst = ReviewFirst;
             config.AutoSave = AutoSave;
             config.AllowSelfSignedCerts = AllowSelfSignedCerts;
             bool effectiveThirdPartyFallbacks = UseThirdPartyFallbacks;

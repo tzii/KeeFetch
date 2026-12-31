@@ -142,7 +142,9 @@ namespace KeeFetch
             var sentences = new List<string>();
             int retryCount = result.RetryEntries.Count;
             if (result.WasCancelled)
-                sentences.Add("Icons that were already downloaded have been kept.");
+                sentences.Add(result.Changes.HasChanges
+                    ? "Icons that were already applied have been kept."
+                    : "No icon changes were made in this pass.");
             else if (retryCount > 0 && retryAllowed)
                 sentences.Add("Retry asks the icon sources again for entries that failed or had no icon.");
             else if (retryCount > 0)

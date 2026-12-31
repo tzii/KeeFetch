@@ -371,6 +371,8 @@ namespace KeeFetch
                         withCustomIcon, Plural(withCustomIcon, "entry", "entries"),
                         Plural(withCustomIcon, "has", "have")));
             }
+            if (config.ReviewFirst)
+                lines.Add("Review first is on. Only changes you approve will be applied.");
             if (config.AutoSave)
                 lines.Add("The database is saved after the icons are applied.");
 
@@ -429,12 +431,15 @@ namespace KeeFetch
 
             try
             {
+                PwDatabase database = host.Database;
                 FaviconDialog dialog;
                 if (!TryCreateFaviconDialog(entries, skipExistingCustomIcons, out dialog))
                     return;
 
                 BatchRunResult result = await dialog.RunAsync();
+                if (!database.IsOpen || database != host.Database) return;
                 CompletionAction action = ShowCompletionResult(result);
+                if (!database.IsOpen || database != host.Database) return;
                 if (action == CompletionAction.RetryEligible && !result.WasCancelled &&
                     result.RetryEntries.Count > 0)
                 {
@@ -445,6 +450,7 @@ namespace KeeFetch
                     // The retry belongs to the same batch, so undoing it
                     // reverts the first pass as well.
                     BatchRunResult retryResult = await retryDialog.RunAsync();
+                    if (!database.IsOpen || database != host.Database) return;
                     if (ShowCompletionResult(retryResult, result) == CompletionAction.Undo)
                         UndoRun(retryResult, result);
                 }

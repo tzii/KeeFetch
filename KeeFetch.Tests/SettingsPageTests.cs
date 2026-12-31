@@ -54,6 +54,7 @@ namespace KeeFetch.Tests
             draft.PrefixUrls = false;
             draft.UseTitleField = false;
             draft.SkipExistingIcons = true;
+            draft.ReviewFirst = true;
             draft.AutoSave = true;
             draft.MaxIconSize = 96;
             draft.IconNamePrefix = "original-";
@@ -65,6 +66,7 @@ namespace KeeFetch.Tests
                 Assert.IsFalse(GetControl<CheckBox>(page, "chkPrefixUrls").Checked);
                 Assert.IsFalse(GetControl<CheckBox>(page, "chkUseTitleField").Checked);
                 Assert.IsTrue(GetControl<CheckBox>(page, "chkSkipExistingIcons").Checked);
+                Assert.IsTrue(GetControl<CheckBox>(page, "chkReviewFirst").Checked);
                 Assert.IsTrue(GetControl<CheckBox>(page, "chkAutoSave").Checked);
                 Assert.AreEqual(96m, GetControl<NumericUpDown>(page, "numMaxIconSize").Value);
                 Assert.AreEqual("original-", GetControl<TextBox>(page, "txtIconNamePrefix").Text);
@@ -72,6 +74,7 @@ namespace KeeFetch.Tests
                 GetControl<CheckBox>(page, "chkPrefixUrls").Checked = true;
                 GetControl<CheckBox>(page, "chkUseTitleField").Checked = true;
                 GetControl<CheckBox>(page, "chkSkipExistingIcons").Checked = false;
+                GetControl<CheckBox>(page, "chkReviewFirst").Checked = false;
                 GetControl<CheckBox>(page, "chkAutoSave").Checked = false;
                 GetControl<NumericUpDown>(page, "numMaxIconSize").Value = 128;
                 GetControl<TextBox>(page, "txtIconNamePrefix").Text = "saved-";
@@ -80,6 +83,7 @@ namespace KeeFetch.Tests
                 Assert.IsTrue(draft.PrefixUrls);
                 Assert.IsTrue(draft.UseTitleField);
                 Assert.IsFalse(draft.SkipExistingIcons);
+                Assert.IsFalse(draft.ReviewFirst);
                 Assert.IsFalse(draft.AutoSave);
                 Assert.AreEqual(128, draft.MaxIconSize);
                 Assert.AreEqual("saved-", draft.IconNamePrefix);

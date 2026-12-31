@@ -293,7 +293,7 @@ namespace KeeFetch
             return entries.ToArray();
         }
 
-        private static bool IsInGroup(PwGroup group, PwUuid ancestorUuid)
+        internal static bool IsInGroup(PwGroup group, PwUuid ancestorUuid)
         {
             if (ancestorUuid == null || ancestorUuid.Equals(PwUuid.Zero))
                 return false;
@@ -431,15 +431,14 @@ namespace KeeFetch
 
             try
             {
-                PwDatabase database = host.Database;
                 FaviconDialog dialog;
                 if (!TryCreateFaviconDialog(entries, skipExistingCustomIcons, out dialog))
                     return;
 
                 BatchRunResult result = await dialog.RunAsync();
-                if (!database.IsOpen || database != host.Database) return;
+                if (!dialog.IsActive()) return;
                 CompletionAction action = ShowCompletionResult(result);
-                if (!database.IsOpen || database != host.Database) return;
+                if (!dialog.IsActive()) return;
                 if (action == CompletionAction.RetryEligible && !result.WasCancelled &&
                     result.RetryEntries.Count > 0)
                 {
@@ -450,8 +449,9 @@ namespace KeeFetch
                     // The retry belongs to the same batch, so undoing it
                     // reverts the first pass as well.
                     BatchRunResult retryResult = await retryDialog.RunAsync();
-                    if (!database.IsOpen || database != host.Database) return;
-                    if (ShowCompletionResult(retryResult, result) == CompletionAction.Undo)
+                    if (!retryDialog.IsActive()) return;
+                    if (ShowCompletionResult(retryResult, result) == CompletionAction.Undo &&
+                        retryDialog.IsActive())
                         UndoRun(retryResult, result);
                 }
                 else if (action == CompletionAction.Undo)
@@ -526,9 +526,9 @@ namespace KeeFetch
                 PwDatabase db = result.Changes.Database;
                 if (db == null)
                     continue;
-                if (!db.IsOpen)
+                if (!result.Changes.IsCurrent(host.Database))
                 {
-                    MessageService.ShowWarning("The database is no longer open, so the run cannot be undone.");
+                    MessageService.ShowWarning("The original database is no longer active, so the run cannot be undone.");
                     return;
                 }
 
@@ -548,10 +548,10 @@ namespace KeeFetch
         {
             try
             {
+                PwGroup root = db.RootGroup;
                 db.UINeedsIconUpdate = true;
-                db.Modified = true;
                 host.MainWindow.UpdateUI(false, null, false, null, true, null, true);
-                if (Config.AutoSave && db.IOConnectionInfo != null)
+                if (Config.AutoSave && db == host.Database && db.IsOpen && db.RootGroup == root && db.IOConnectionInfo != null)
                     host.MainWindow.SaveDatabase(db, null);
             }
             catch (Exception ex)

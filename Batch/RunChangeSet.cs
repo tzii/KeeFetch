@@ -40,7 +40,24 @@ namespace KeeFetch.Batch
         public static readonly RunChangeSet Empty = new RunChangeSet();
 
         /// <summary>The database the changes were made in, or null when nothing changed.</summary>
-        public PwDatabase Database { get; internal set; }
+        public PwDatabase Database { get; private set; }
+        private PwGroup root;
+
+        /// <summary>Bind changes to the open vault, even when KeePass reuses the database object.</summary>
+        internal void MarkModified(PwDatabase db)
+        {
+            if (Database == null)
+            {
+                Database = db;
+                root = db.RootGroup;
+            }
+            db.Modified = true;
+        }
+
+        internal bool IsCurrent(PwDatabase db)
+        {
+            return db != null && db == Database && db.IsOpen && db.RootGroup == root;
+        }
 
         public IList<AppliedIconChange> Changes
         {
@@ -88,12 +105,16 @@ namespace KeeFetch.Batch
             if (db == null)
                 throw new ArgumentNullException("db");
 
+            if (!IsCurrent(db))
+                return 0;
+
+            var members = new HashSet<PwEntry>(db.RootGroup.GetEntries(true));
             int restored = 0;
             for (int i = changes.Count - 1; i >= 0; i--)
             {
                 AppliedIconChange change = changes[i];
                 PwEntry entry = change.Entry;
-                if (!entry.CustomIconUuid.Equals(change.NewIconUuid))
+                if (!members.Contains(entry) || !entry.CustomIconUuid.Equals(change.NewIconUuid))
                     continue;
 
                 entry.CustomIconUuid = change.PreviousIconUuid;
@@ -138,6 +159,7 @@ namespace KeeFetch.Batch
                 RemoveDeletionRecords(db, unused, firstNewRecord);
             }
 
+            if (restored > 0 || unused.Count > 0) db.Modified = true;
             changes.Clear();
             addedIconUuids.Clear();
             return restored;

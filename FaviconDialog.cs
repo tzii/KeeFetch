@@ -45,6 +45,7 @@ namespace KeeFetch
         private string lastProgressText;
         private RunChangeSet changeSet;
         private PwDatabase runDatabase;
+        private PwGroup runRoot;
         private Func<PwDatabase> activeDatabase;
         private IconReview review;
         private bool reviewLimitExceeded;
@@ -69,7 +70,7 @@ namespace KeeFetch
 
         // Run-scoped O(1) lookup of existing database custom icon UUIDs.
         private PwDatabase knownIconDb;
-        private HashSet<PwUuid> knownIconUuids;
+        private Dictionary<PwUuid, PwCustomIcon> knownIcons;
         private int knownIconListCount = -1;
 
         public FaviconDialog(IPluginHost host, Configuration config, PwEntry[] entries)
@@ -149,6 +150,7 @@ namespace KeeFetch
             runDatabase = activeDatabase();
             if (runDatabase == null || !runDatabase.IsOpen)
                 throw new InvalidOperationException("The selected database is no longer open.");
+            runRoot = runDatabase.RootGroup;
             if (config.ReviewFirst)
             {
                 if (entries.Length > IconReview.MaxEntries)
@@ -160,10 +162,9 @@ namespace KeeFetch
             logger = createLogger();
 
             logger.StartLogging("Downloading favicons...", true);
-            logger.SetProgress(0);
-            logger.SetText(string.Format(
-                "Starting download for {0} entries...", totalCount),
-                LogStatusType.Info);
+            if (!logger.SetProgress(0) || !logger.SetText(string.Format(
+                "Starting download for {0} entries...", totalCount), LogStatusType.Info))
+                cts.Cancel();
 
             bool wasCancelled;
             try
@@ -228,10 +229,11 @@ namespace KeeFetch
                 profileId, BuildDiagnosticsReport(), changeSet);
         }
 
-        private bool IsActive()
+        /// <summary>Keep the root check through completion and save, after releasing the review.</summary>
+        internal bool IsActive()
         {
-            return review == null ? runDatabase.IsOpen && runDatabase == activeDatabase()
-                : review.IsActive(activeDatabase());
+            return runDatabase != null && runDatabase.IsOpen && runDatabase == activeDatabase() &&
+                runDatabase.RootGroup == runRoot;
         }
 
         private bool ShowReview(IList<IconReview.Item> rows)
@@ -279,7 +281,7 @@ namespace KeeFetch
             diagnosticsLogByEntry = new string[totalCount];
             diagnosticsCsvByEntry = new string[totalCount];
             knownIconDb = null;
-            knownIconUuids = null;
+            knownIcons = null;
             knownIconListCount = -1;
             lock (errorLogLock) { errorLog.Clear(); }
         }
@@ -442,7 +444,9 @@ namespace KeeFetch
                 return false;
             }
 
-            if (skipExistingCustomIcons && !entry.CustomIconUuid.Equals(PwUuid.Zero))
+            var snapshot = review == null ? null : review.Snapshot(entryIndex);
+            if (skipExistingCustomIcons && (snapshot != null ? snapshot.HasCustomIcon :
+                !entry.CustomIconUuid.Equals(PwUuid.Zero)))
             {
                 TrySetOutcome(entryIndex, CreateOutcome(
                     entry,
@@ -454,11 +458,11 @@ namespace KeeFetch
                 return false;
             }
 
-            url = Util.ResolveEntryUrl(entry, db);
+            url = snapshot != null ? snapshot.Address : Util.ResolveEntryUrl(entry, db);
 
             if (string.IsNullOrWhiteSpace(url) && config.UseTitleField)
             {
-                string title = entry.Strings.ReadSafe(PwDefs.TitleField);
+                string title = snapshot != null ? snapshot.Title : entry.Strings.ReadSafe(PwDefs.TitleField);
                 url = Util.GuessDomainFromTitle(title);
             }
 
@@ -599,8 +603,11 @@ namespace KeeFetch
                                 continue;
                             }
                         }
-                        ApplyIconUpdate(runDatabase, pending);
-                        TrySetOutcome(pending.EntryIndex, pending.Outcome(BatchEntryStatus.Updated, pending.Diagnostic));
+                        if (ApplyIconUpdate(runDatabase, pending))
+                            TrySetOutcome(pending.EntryIndex, pending.Outcome(BatchEntryStatus.Updated, pending.Diagnostic));
+                        else
+                            TrySetOutcome(pending.EntryIndex, pending.Outcome(BatchEntryStatus.Skipped,
+                                "An existing custom icon differs from the approved image."));
                     }
                 }
                 catch (Exception ex)
@@ -611,12 +618,18 @@ namespace KeeFetch
             }
         }
 
-        private void ApplyIconUpdate(PwDatabase db, PendingIconUpdate pending)
+        private bool ApplyIconUpdate(PwDatabase db, PendingIconUpdate pending)
         {
             PwUuid iconUuid = new PwUuid(pending.IconHash);
             EnsureKnownIconsSynced(db);
-            bool iconExists = knownIconUuids.Contains(iconUuid);
-            if (!iconExists)
+            PwCustomIcon existing;
+            if (knownIcons.TryGetValue(iconUuid, out existing))
+            {
+                // A custom icon can be replaced without changing its UUID.
+                if (review != null && !existing.ImageDataPng.SequenceEqual(pending.IconData))
+                    return false;
+            }
+            else
             {
                 PwCustomIcon newIcon = new PwCustomIcon(iconUuid, pending.IconData);
 
@@ -654,9 +667,9 @@ namespace KeeFetch
                 }
 
                 db.CustomIcons.Add(newIcon);
-                knownIconUuids.Add(iconUuid);
+                knownIcons.Add(iconUuid, newIcon);
                 knownIconListCount = db.CustomIcons.Count;
-                changeSet.Database = db;
+                changeSet.MarkModified(db);
                 changeSet.RecordAddedIcon(iconUuid);
                 dbModified = true;
             }
@@ -674,12 +687,12 @@ namespace KeeFetch
                     backup = null;
 
                 entry.CustomIconUuid = iconUuid;
+                changeSet.MarkModified(db);
                 entry.Touch(true, false);
-                changeSet.Database = db;
                 changeSet.RecordChange(new AppliedIconChange(entry, previousIconUuid, iconUuid, backup));
                 dbModified = true;
             }
-
+            return true;
         }
 
         private static PwEntry LastHistoryItem(PwEntry entry)
@@ -695,12 +708,17 @@ namespace KeeFetch
             uint progressValue = (uint)Math.Min(Math.Max(pct, 0), 100);
             string progressText = BuildProgressText(snapshot);
 
-            logger.SetProgress(progressValue);
+            if (!logger.SetProgress(progressValue))
+            {
+                cts.Cancel();
+                return;
+            }
             if (!string.Equals(lastProgressText, progressText, StringComparison.Ordinal))
             {
                 lastProgressText = progressText;
-                logger.SetText(progressText,
-                    snapshot.CancellationRequested ? LogStatusType.Warning : LogStatusType.Info);
+                if (!logger.SetText(progressText,
+                    snapshot.CancellationRequested ? LogStatusType.Warning : LogStatusType.Info))
+                    cts.Cancel();
             }
         }
 
@@ -997,19 +1015,19 @@ namespace KeeFetch
         private void EnsureKnownIconsSynced(PwDatabase db)
         {
             int count = db.CustomIcons.Count;
-            if (knownIconDb == db && knownIconUuids != null &&
+            if (knownIconDb == db && knownIcons != null &&
                 knownIconListCount == count &&
-                (count == 0 || knownIconUuids.Contains(db.CustomIcons[count - 1].Uuid)))
+                (count == 0 || knownIcons.ContainsKey(db.CustomIcons[count - 1].Uuid)))
             {
                 return;
             }
 
             knownIconDb = db;
-            knownIconUuids = new HashSet<PwUuid>();
+            knownIcons = new Dictionary<PwUuid, PwCustomIcon>();
             foreach (PwCustomIcon icon in db.CustomIcons)
             {
                 if (icon != null && icon.Uuid != null)
-                    knownIconUuids.Add(icon.Uuid);
+                    knownIcons[icon.Uuid] = icon;
             }
             knownIconListCount = count;
         }

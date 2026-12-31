@@ -300,6 +300,25 @@ namespace KeeFetch.Tests
         }
 
         [TestMethod]
+        public async Task ReviewDoesNotRetainRawProviderImagesAfterStagingWinners()
+        {
+            var handler = new CountingHandler((req, ct) => Task.FromResult(
+                req.RequestUri.Host == "www.google.com"
+                    ? OkBytes(req, quadrantPng192)
+                    : Status(req, HttpStatusCode.NotFound)));
+            SharedHttp.ReplaceClientForTests(new HttpClient(handler));
+            var config = new Configuration(new AceCustomConfig()) { FetchProfileId = "everyday", ReviewFirst = true };
+            var downloader = new FaviconDownloader(config);
+            var result = await downloader.DownloadAsync("https://review.example");
+            Assert.AreEqual(FaviconStatus.Success, result.Status);
+            var cache = (System.Collections.IDictionary)typeof(FaviconDownloader)
+                .GetField("providerCandidateCache", BindingFlags.Instance | BindingFlags.NonPublic)
+                .GetValue(downloader);
+            foreach (System.Collections.ICollection candidates in cache.Values)
+                Assert.AreEqual(0, candidates.Count, "Raw provider responses bypass the staged PNG budget.");
+        }
+
+        [TestMethod]
         public async Task ThirdPartyProviderCache_DeduplicatesHttpAndHttpsWithinInstance_AndIsolatesInstances()
         {
             var handler = new CountingHandler((req, ct) =>

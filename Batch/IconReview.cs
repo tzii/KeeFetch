@@ -24,16 +24,16 @@ namespace KeeFetch.Batch
             items = entries.Select(entry => entry == null ? null : new Item(entry, db)).ToArray();
         }
 
+        /// <summary>Use the captured address on the worker, even during a transient edit.</summary>
+        internal Item Snapshot(int index)
+        {
+            return items[index];
+        }
+
         /// <summary>Charge one normalized image per target, even when many entries share it.</summary>
         internal bool ReserveImage(int length)
         {
             return Interlocked.Add(ref bytes, length) <= MaxBytes;
-        }
-
-        /// <summary>A reopened database can reuse the same database object with a different root.</summary>
-        internal bool IsActive(PwDatabase active)
-        {
-            return database == active && database.IsOpen && database.RootGroup == root;
         }
 
         /// <summary>Build rows in original order and withhold stale and unchanged entries.</summary>
@@ -82,14 +82,17 @@ namespace KeeFetch.Batch
         {
             private readonly PwEntry entry;
             private readonly PwGroup parent;
+            private readonly bool recycled;
             private readonly DateTime modified;
-            private readonly string title;
+            internal string Title { get; private set; }
             private readonly string url;
             private readonly string resolvedUrl;
             private readonly PwUuid customIcon;
             private readonly PwIcon icon;
 
             internal FaviconDialog.PendingIconUpdate Proposal { get; set; }
+            internal string Address { get { return resolvedUrl ?? url; } }
+            internal bool HasCustomIcon { get { return !customIcon.Equals(PwUuid.Zero); } }
             internal bool Approved { get; set; }
             internal int AffectedCount { get; set; }
 
@@ -97,8 +100,9 @@ namespace KeeFetch.Batch
             {
                 this.entry = entry;
                 parent = entry.ParentGroup;
+                recycled = KeeFetchExt.IsInGroup(parent, db.RecycleBinUuid);
                 modified = entry.LastModificationTime;
-                title = entry.Strings.ReadSafe(PwDefs.TitleField);
+                Title = entry.Strings.ReadSafe(PwDefs.TitleField);
                 url = entry.Strings.ReadSafe(PwDefs.UrlField);
                 if (url.Contains("{REF:"))
                     resolvedUrl = Util.ResolveEntryUrl(entry, db);
@@ -110,8 +114,9 @@ namespace KeeFetch.Batch
             internal bool IsCurrent(HashSet<PwEntry> members, PwDatabase db)
             {
                 return members.Contains(entry) && entry.ParentGroup == parent &&
+                    recycled == KeeFetchExt.IsInGroup(parent, db.RecycleBinUuid) &&
                     entry.LastModificationTime == modified && entry.CustomIconUuid.Equals(customIcon) &&
-                    entry.IconId == icon && entry.Strings.ReadSafe(PwDefs.TitleField) == title &&
+                    entry.IconId == icon && entry.Strings.ReadSafe(PwDefs.TitleField) == Title &&
                     entry.Strings.ReadSafe(PwDefs.UrlField) == url &&
                     (resolvedUrl == null || Util.ResolveEntryUrl(entry, db) == resolvedUrl);
             }

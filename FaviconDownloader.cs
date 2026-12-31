@@ -70,6 +70,7 @@ namespace KeeFetch
             new ConcurrentDictionary<string, Lazy<Task<ProviderLookupOutcome>>>(StringComparer.OrdinalIgnoreCase);
 
         internal static readonly TimeSpan NegativeCacheTtl = TimeSpan.FromMinutes(2);
+        private readonly bool retainProviderImages;
         private const int MinProviderSliceMs = 1000;
 
         /// <summary>Configured cap for a single Google Play store lookup.</summary>
@@ -79,6 +80,7 @@ namespace KeeFetch
         {
             this.config = config;
             this.policy = FetchExecutionPolicy.Resolve(config);
+            retainProviderImages = !config.ReviewFirst;
             this.policyFingerprint = this.policy.Fingerprint();
         }
 
@@ -784,7 +786,9 @@ namespace KeeFetch
 
             // Cache only definitive outcomes (hits or ordinary misses); transient
             // timeouts and errors must never poison later entries.
-            if (providerOutcome == "candidate" || providerOutcome == "empty")
+            // Review budgets normalized winners only. Keep coalescing in-flight
+            // requests, but release raw candidates when selection finishes.
+            if ((retainProviderImages && providerOutcome == "candidate") || providerOutcome == "empty")
                 providerCandidateCache[cacheKey] = storedList;
 
             return new ProviderLookupOutcome(storedList, providerOutcome, true);

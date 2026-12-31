@@ -324,15 +324,139 @@ namespace KeeFetch.Tests
             Assert.IsTrue(review.SkipReason(0, review.Members()).Contains("changed"));
         }
 
+        [TestMethod]
+        public async Task RecyclingAnEnclosingGroup_InvalidatesCheckedEntries()
+        {
+            var folder = new PwGroup(true, true, "Accounts", PwIcon.Folder);
+            var bin = new PwGroup(true, true, "Recycle Bin", PwIcon.TrashBin);
+            db.RootGroup.AddGroup(folder, true);
+            db.RootGroup.AddGroup(bin, true);
+            db.RecycleBinUuid = bin.Uuid;
+            foreach (var entry in entries)
+            {
+                db.RootGroup.Entries.Remove(entry);
+                folder.AddEntry(entry, true);
+            }
+            var result = await Run(rows =>
+            {
+                db.RootGroup.Groups.Remove(folder);
+                bin.AddGroup(folder, true);
+                return true;
+            });
+            Assert.AreEqual(2, result.SkippedCount);
+            AssertUntouched();
+        }
+
+        [TestMethod]
+        public async Task ReviewCannotApplyDifferentPixelsUnderAnExistingIconId()
+        {
+            var id = new PwUuid(Util.HashData(png));
+            var other = AddEntry("shared.example/other");
+            other.CustomIconUuid = id;
+            var result = await Run(rows =>
+            {
+                using (var bitmap = new Bitmap(16, 16))
+                using (var stream = new MemoryStream())
+                {
+                    bitmap.Save(stream, ImageFormat.Png);
+                    db.CustomIcons.Add(new PwCustomIcon(id, stream.ToArray()));
+                }
+                return true;
+            });
+            Assert.AreEqual(2, result.SkippedCount);
+            Assert.IsFalse(result.Changes.HasChanges);
+            Assert.AreEqual(1, db.CustomIcons.Count);
+            Assert.IsTrue(other.CustomIconUuid.Equals(id));
+            Assert.IsTrue(entries.All(e => e.History.UCount == 0 && e.CustomIconUuid.Equals(PwUuid.Zero)));
+        }
+
+        [TestMethod]
+        public async Task UndoCannotRemoveAnIconFromAReopenedDatabase()
+        {
+            var result = await Run(rows => true);
+            var id = entries[0].CustomIconUuid;
+            db.Close();
+            db.New(new IOConnectionInfo(), new CompositeKey());
+            db.CustomIcons.Add(new PwCustomIcon(id, png));
+            Assert.AreEqual(0, result.Changes.Undo(db));
+            Assert.AreEqual(1, db.CustomIcons.Count);
+            Assert.IsTrue(entries.All(e => e.CustomIconUuid.Equals(id)));
+        }
+
+        [TestMethod]
+        public async Task UndoSkipsDeletedEntriesAndKeepsIconsSharedWithOtherEntries()
+        {
+            var result = await Run(rows => true);
+            var id = entries[0].CustomIconUuid;
+            db.RootGroup.Entries.Remove(entries[0]);
+            AddEntry("shared.example/other").CustomIconUuid = id;
+            Assert.AreEqual(1, result.Changes.Undo(db));
+            Assert.IsTrue(entries[0].CustomIconUuid.Equals(id));
+            Assert.AreEqual(1u, entries[0].History.UCount);
+            Assert.AreEqual(1, db.CustomIcons.Count);
+        }
+
+        [TestMethod]
+        public async Task VaultBecomesDirtyOnlyWithAnApprovedWrite()
+        {
+            db.Modified = false;
+            var result = await Run(rows =>
+            {
+                Assert.IsFalse(db.Modified);
+                rows[0].Approved = false;
+                return true;
+            });
+            Assert.AreEqual(1, result.UpdatedCount);
+            Assert.IsTrue(db.Modified);
+        }
+
+        [TestMethod]
+        public async Task FinalProgressCancellation_DiscardsAllProposals()
+        {
+            progress.CancelAtCompletion = true;
+            var result = await Run(rows => throw new AssertFailedException("Unexpected review."));
+            Assert.IsTrue(result.WasCancelled);
+            AssertUntouched();
+        }
+
+        [TestMethod]
+        public async Task TemporaryAddressChangeCannotSubstituteAnotherSitesImage()
+        {
+            var url = entries[0].Strings.Get(PwDefs.UrlField);
+            FaviconDownloader.CacheIcon("https://temporary.example:443", png);
+            progress.OnStart = () => entries[0].Strings.Set(PwDefs.UrlField,
+                new ProtectedString(false, "https://temporary.example"));
+            progress.OnEnd = () => entries[0].Strings.Set(PwDefs.UrlField, url);
+            await Run(rows =>
+            {
+                Assert.AreEqual("https://shared.example/a", rows[0].Proposal.ResolvedUrl);
+                return false;
+            });
+            AssertUntouched();
+        }
+
+        [TestMethod]
+        public async Task ReopenAfterApply_InvalidatesCompletionAndSave()
+        {
+            var dialog = new FaviconDialog(null, config, entries, false);
+            await dialog.RunBatchAsync(() => current, () => progress, rows => true);
+            Assert.IsTrue(dialog.IsActive());
+            db.Close();
+            db.New(new IOConnectionInfo(), new CompositeKey());
+            Assert.IsFalse(dialog.IsActive());
+        }
+
         private sealed class Progress : IStatusLogger
         {
             internal bool CancelWhenStaged;
             internal bool Staged;
+            internal bool CancelAtCompletion;
+            internal Action OnStart;
             internal Action OnEnd;
-            public void StartLogging(string operation, bool writeOperation) { }
+            public void StartLogging(string operation, bool writeOperation) { OnStart?.Invoke(); }
             public void EndLogging() { OnEnd?.Invoke(); }
             public bool ContinueWork() => !CancelWhenStaged || !Staged;
-            public bool SetProgress(uint percent) => true;
+            public bool SetProgress(uint percent) => !CancelAtCompletion || percent < 100;
             public bool SetText(string text, LogStatusType type)
             {
                 Staged |= text.Contains("awaiting review");

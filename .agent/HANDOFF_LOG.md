@@ -1,3 +1,4 @@
+2026-12-31 · tzii · WORKING · Guarded reviewed writes, cancellation, Undo and save after #35. Added synthetic vault and image lifetime regressions. Check CI before human KeePass testing.
 2026-12-31 · tzii · WORKING · Added optional per-entry icon review and disposable-database tests on top of #34. Check the pull request gates and exercise the plugin in KeePass before release.
 2026-12-31 · tzii · WORKING · Isolated Android package icons, handled manifest redirects and added smoke-server ownership checks and failure diagnostics. Check the pull request builds before review.
 2026-12-29 · Claude Opus 5.6 · REVIEW · Published KeeFetch v1.4.2 (tag 33b8100, CI run 52604655686) with the KeePass-tested PLGX (c22661ad…) and DLL (4e85a497…), then merged PR #32 (c662acb) and prepared the v1.4.2 website update.

@@ -44,6 +44,10 @@ namespace KeeFetch
         private BatchEntryOutcome[] outcomes;
         private string lastProgressText;
         private RunChangeSet changeSet;
+        private PwDatabase runDatabase;
+        private Func<PwDatabase> activeDatabase;
+        private IconReview review;
+        private bool reviewLimitExceeded;
 
         // Indexed by entry position so the report keeps the run's order even
         // though entries finish concurrently; each slot has a single writer.
@@ -99,6 +103,32 @@ namespace KeeFetch
 
         public async Task<BatchRunResult> RunAsync()
         {
+            try
+            {
+                Result = await RunBatchAsync(() => host.Database, CreateStatusDialog, ShowReview);
+                return Result;
+            }
+            finally
+            {
+                // Even a failed immediate run can have applied earlier batches.
+                ApplyDatabaseChanges();
+            }
+        }
+
+        private IStatusLogger CreateStatusDialog()
+        {
+            Form statusForm;
+            return KeePass.UI.StatusUtil.CreateStatusDialog(
+                host.MainWindow, out statusForm,
+                "KeeFetch - Downloading Favicons",
+                "Downloading favicons for " + totalCount + " entries...",
+                true, true);
+        }
+
+        /// <summary>Run the same download, review and write path with or without a native dialog.</summary>
+        internal async Task<BatchRunResult> RunBatchAsync(Func<PwDatabase> currentDatabase,
+            Func<IStatusLogger> createLogger, Func<IList<IconReview.Item>, bool> confirm)
+        {
             ResetRunState();
             var runStopwatch = Stopwatch.StartNew();
 
@@ -115,14 +145,19 @@ namespace KeeFetch
                 return Result;
             }
 
+            activeDatabase = currentDatabase;
+            runDatabase = activeDatabase();
+            if (runDatabase == null || !runDatabase.IsOpen)
+                throw new InvalidOperationException("The selected database is no longer open.");
+            if (config.ReviewFirst)
+            {
+                if (entries.Length > IconReview.MaxEntries)
+                    throw new InvalidOperationException("Review first supports up to 5,000 entries. Select a smaller batch.");
+                review = new IconReview(runDatabase, entries);
+            }
             cts = new CancellationTokenSource();
 
-            Form statusForm;
-            logger = KeePass.UI.StatusUtil.CreateStatusDialog(
-                host.MainWindow, out statusForm,
-                "KeeFetch - Downloading Favicons",
-                "Downloading favicons for " + totalCount + " entries...",
-                true, true);
+            logger = createLogger();
 
             logger.StartLogging("Downloading favicons...", true);
             logger.SetProgress(0);
@@ -130,59 +165,99 @@ namespace KeeFetch
                 "Starting download for {0} entries...", totalCount),
                 LogStatusType.Info);
 
+            bool wasCancelled;
             try
             {
-                PwDatabase database = host.Database;
-                var workTask = Task.Run(() => DoWork(database, cts.Token), cts.Token);
+                var workTask = Task.Run(() => DoWork(runDatabase, cts.Token), cts.Token);
 
                 while (!workTask.IsCompleted)
                 {
-                    if (!cts.IsCancellationRequested && !logger.ContinueWork())
+                    if (!cts.IsCancellationRequested && (!IsActive() || !logger.ContinueWork()))
                     {
                         cts.Cancel();
                         logger.SetText("Cancelling...", LogStatusType.Warning);
                     }
 
-                    FlushPendingUpdates(UiApplyBatchSize);
+                    if (review == null)
+                        FlushPendingUpdates(UiApplyBatchSize, null);
                     UpdateProgressDisplay(false);
 
                     await Task.Delay(UiPollDelayMs);
                 }
 
                 await workTask;
+                // The user can cancel between the last poll and the final request finishing.
+                if (review != null && (!IsActive() || !logger.ContinueWork()))
+                    cts.Cancel();
             }
             catch (OperationCanceledException)
             {
-                // Expected when the user cancels.
+                cts.Cancel();
             }
             finally
             {
-                FlushPendingUpdates(int.MaxValue);
-                bool wasCancelled = cts != null && cts.IsCancellationRequested;
-                CompleteMissingOutcomes(wasCancelled);
-                ApplyDatabaseChanges();
-
+                if (review == null)
+                    FlushPendingUpdates(int.MaxValue, null);
                 runStopwatch.Stop();
-                Result = BuildBatchRunResult(
-                    entries,
-                    outcomes,
-                    wasCancelled,
-                    runStopwatch.Elapsed,
-                    profileId,
-                    BuildDiagnosticsReport(),
-                    changeSet);
-
                 UpdateProgressDisplay(true);
                 FaviconDownloader.ClearCache();
                 logger.EndLogging();
+                wasCancelled = cts.IsCancellationRequested;
                 cts.Dispose();
             }
 
-            return Result;
+            if (review != null)
+            {
+                try
+                {
+                    if (reviewLimitExceeded)
+                        throw new InvalidOperationException("Review exceeded 32 MiB of icon data. No changes were made. Select a smaller batch.");
+                    if (!wasCancelled)
+                        wasCancelled = !ReviewPending(confirm);
+                }
+                finally
+                {
+                    review = null;
+                    PendingIconUpdate discarded;
+                    while (pendingIconUpdates.TryDequeue(out discarded))
+                        Interlocked.Decrement(ref pendingIconUpdateCount);
+                }
+            }
+            CompleteMissingOutcomes(wasCancelled);
+            return BuildBatchRunResult(entries, outcomes, wasCancelled, runStopwatch.Elapsed,
+                profileId, BuildDiagnosticsReport(), changeSet);
+        }
+
+        private bool IsActive()
+        {
+            return review == null ? runDatabase.IsOpen && runDatabase == activeDatabase()
+                : review.IsActive(activeDatabase());
+        }
+
+        private bool ShowReview(IList<IconReview.Item> rows)
+        {
+            using (var form = new IconReviewForm(rows, runDatabase, host.MainWindow.ClientIcons, IsActive))
+                return form.ShowDialog(host.MainWindow) == DialogResult.OK;
+        }
+
+        /// <summary>Nothing is dequeued for writing until an explicit, still-valid confirmation.</summary>
+        private bool ReviewPending(Func<IList<IconReview.Item>, bool> confirm)
+        {
+            if (!IsActive())
+                return false;
+            IList<IconReview.Item> rows = review.Prepare(pendingIconUpdates);
+            if (rows.Count > 0 && !confirm(rows))
+                return false;
+            if (!IsActive())
+                return false;
+            FlushPendingUpdates(int.MaxValue, review.Members());
+            return true;
         }
 
         private void ResetRunState()
         {
+            review = null;
+            reviewLimitExceeded = false;
             totalCount = entries == null ? 0 : entries.Length;
             successCount = 0;
             skippedCount = 0;
@@ -471,6 +546,13 @@ namespace KeeFetch
                 return;
             }
 
+            if (review != null && !review.ReserveImage(result.IconData.Length))
+            {
+                reviewLimitExceeded = true;
+                cts.Cancel();
+                return;
+            }
+
             byte[] iconHash = Util.HashData(result.IconData);
             string providerId = GetProviderId(result.Provider);
 
@@ -492,77 +574,39 @@ namespace KeeFetch
             }
         }
 
-        private void FlushPendingUpdates(int maxBatchSize)
+        private void FlushPendingUpdates(int maxBatchSize, HashSet<PwEntry> reviewedMembers)
         {
-            if (maxBatchSize <= 0)
-                return;
-
-            PwDatabase db = host.Database;
-            if (db == null)
+            PendingIconUpdate pending;
+            while (maxBatchSize-- > 0 && pendingIconUpdates.TryDequeue(out pending))
             {
-                PendingIconUpdate unavailable;
-                while (pendingIconUpdates.TryDequeue(out unavailable))
+                Interlocked.Decrement(ref pendingIconUpdateCount);
+                try
                 {
-                    Interlocked.Decrement(ref pendingIconUpdateCount);
-                    TrySetOutcome(unavailable.EntryIndex, new BatchEntryOutcome(
-                        unavailable.Entry,
-                        unavailable.EntryTitle,
-                        unavailable.ResolvedUrl,
-                        BatchEntryStatus.RecoverableError,
-                        unavailable.ProviderId,
-                        unavailable.SelectedTier,
-                        unavailable.WasSyntheticFallback,
-                        false,
-                        unavailable.ElapsedMilliseconds,
-                        "KeePass database became unavailable before the icon could be applied."));
+                    if (!IsActive())
+                    {
+                        TrySetOutcome(pending.EntryIndex, pending.Outcome(BatchEntryStatus.Cancelled,
+                            "The original database is no longer active."));
+                        continue;
+                    }
+                    lock (runDatabase)
+                    {
+                        if (review != null)
+                        {
+                            string reason = review.SkipReason(pending.EntryIndex, reviewedMembers);
+                            if (reason != null)
+                            {
+                                TrySetOutcome(pending.EntryIndex, pending.Outcome(BatchEntryStatus.Skipped, reason));
+                                continue;
+                            }
+                        }
+                        ApplyIconUpdate(runDatabase, pending);
+                        TrySetOutcome(pending.EntryIndex, pending.Outcome(BatchEntryStatus.Updated, pending.Diagnostic));
+                    }
                 }
-                return;
-            }
-
-            int applied = 0;
-
-            lock (db)
-            {
-                while (applied < maxBatchSize)
+                catch (Exception ex)
                 {
-                    PendingIconUpdate pending;
-                    if (!pendingIconUpdates.TryDequeue(out pending))
-                        break;
-
-                    Interlocked.Decrement(ref pendingIconUpdateCount);
-
-                    try
-                    {
-                        ApplyIconUpdate(db, pending);
-                        TrySetOutcome(pending.EntryIndex, new BatchEntryOutcome(
-                            pending.Entry,
-                            pending.EntryTitle,
-                            pending.ResolvedUrl,
-                            BatchEntryStatus.Updated,
-                            pending.ProviderId,
-                            pending.SelectedTier,
-                            pending.WasSyntheticFallback,
-                            false,
-                            pending.ElapsedMilliseconds,
-                            pending.Diagnostic));
-                    }
-                    catch (Exception ex)
-                    {
-                        AddError(pending.EntryIndex, pending.ResolvedUrl, ex);
-                        TrySetOutcome(pending.EntryIndex, new BatchEntryOutcome(
-                            pending.Entry,
-                            pending.EntryTitle,
-                            pending.ResolvedUrl,
-                            BatchEntryStatus.RecoverableError,
-                            pending.ProviderId,
-                            pending.SelectedTier,
-                            pending.WasSyntheticFallback,
-                            false,
-                            pending.ElapsedMilliseconds,
-                            ex.Message));
-                    }
-
-                    applied++;
+                    AddError(pending.EntryIndex, pending.ResolvedUrl, ex);
+                    TrySetOutcome(pending.EntryIndex, pending.Outcome(BatchEntryStatus.RecoverableError, ex.Message));
                 }
             }
         }
@@ -673,7 +717,7 @@ namespace KeeFetch
             if (cancellationRequested && !isComplete)
                 detail = "Waiting for active requests";
             else if (currentPending > 0)
-                detail = "Applying downloaded icons";
+                detail = review == null ? "Applying downloaded icons" : currentPending + " awaiting review";
 
             return new BatchProgressSnapshot(
                 totalCount,
@@ -684,21 +728,21 @@ namespace KeeFetch
                 currentErrors,
                 cancellationRequested,
                 isComplete,
-                detail);
+                detail, review == null ? 0 : currentPending);
         }
 
         private void ApplyDatabaseChanges()
         {
-            if (!dbModified)
+            if (!dbModified || !IsActive())
                 return;
 
             try
             {
-                host.Database.UINeedsIconUpdate = true;
+                runDatabase.UINeedsIconUpdate = true;
                 host.MainWindow.UpdateUI(false, null, false, null, true, null, true);
 
-                if (config.AutoSave && host.Database.IOConnectionInfo != null)
-                    host.MainWindow.SaveDatabase(host.Database, null);
+                if (config.AutoSave && IsActive() && runDatabase.IOConnectionInfo != null)
+                    host.MainWindow.SaveDatabase(runDatabase, null);
             }
             catch (Exception ex)
             {
@@ -996,7 +1040,8 @@ namespace KeeFetch
             public List<EntryWorkItem> Members { get; private set; }
         }
 
-        private sealed class PendingIconUpdate
+        /// <summary>One entry's proposed change. Members of a target group share the PNG and hash.</summary>
+        internal sealed class PendingIconUpdate
         {
             public PendingIconUpdate(int entryIndex, PwEntry entry, byte[] iconHash,
                 byte[] iconData, string iconHost, IconTier selectedTier,
@@ -1019,6 +1064,13 @@ namespace KeeFetch
 
             public int EntryIndex { get; private set; }
             public PwEntry Entry { get; private set; }
+
+            internal BatchEntryOutcome Outcome(BatchEntryStatus status, string reason)
+            {
+                return new BatchEntryOutcome(Entry, EntryTitle, ResolvedUrl, status, ProviderId,
+                    SelectedTier, WasSyntheticFallback, false, ElapsedMilliseconds, reason);
+            }
+
             public byte[] IconHash { get; private set; }
             public byte[] IconData { get; private set; }
             public string IconHost { get; private set; }

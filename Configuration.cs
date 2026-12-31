@@ -286,6 +286,13 @@ namespace KeeFetch
             }
         }
 
+        /// <summary>Ask for approval before writing any downloaded icons.</summary>
+        public bool ReviewFirst
+        {
+            get { return config.GetBool(Prefix + "ReviewFirst", false); }
+            set { config.SetBool(Prefix + "ReviewFirst", value); }
+        }
+
         public bool AutoSave
         {
             get

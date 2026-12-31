@@ -18,6 +18,7 @@ namespace KeeFetch.Settings
             chkPrefixUrls.Checked = draft.PrefixUrls;
             chkUseTitleField.Checked = draft.UseTitleField;
             chkSkipExistingIcons.Checked = draft.SkipExistingIcons;
+            chkReviewFirst.Checked = draft.ReviewFirst;
             chkAutoSave.Checked = draft.AutoSave;
             numMaxIconSize.Value = Math.Max(numMaxIconSize.Minimum,
                 Math.Min(numMaxIconSize.Maximum, draft.MaxIconSize));
@@ -32,6 +33,7 @@ namespace KeeFetch.Settings
             draft.PrefixUrls = chkPrefixUrls.Checked;
             draft.UseTitleField = chkUseTitleField.Checked;
             draft.SkipExistingIcons = chkSkipExistingIcons.Checked;
+            draft.ReviewFirst = chkReviewFirst.Checked;
             draft.AutoSave = chkAutoSave.Checked;
             draft.MaxIconSize = (int)numMaxIconSize.Value;
             draft.IconNamePrefix = txtIconNamePrefix.Text;

@@ -10,6 +10,7 @@ namespace KeeFetch.Settings
         private CheckBox chkPrefixUrls;
         private CheckBox chkUseTitleField;
         private CheckBox chkSkipExistingIcons;
+        private CheckBox chkReviewFirst;
         private CheckBox chkAutoSave;
         private Label lblMaxIconSize;
         private NumericUpDown numMaxIconSize;
@@ -26,6 +27,7 @@ namespace KeeFetch.Settings
             chkPrefixUrls = new CheckBox();
             chkUseTitleField = new CheckBox();
             chkSkipExistingIcons = new CheckBox();
+            chkReviewFirst = new CheckBox();
             chkAutoSave = new CheckBox();
             lblMaxIconSize = new Label();
             numMaxIconSize = new NumericUpDown();
@@ -39,9 +41,10 @@ namespace KeeFetch.Settings
 
             layout.Name = "downloadLayout";
             layout.ColumnCount = 2;
-            layout.RowCount = 9;
+            layout.RowCount = 10;
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
             layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -64,7 +67,8 @@ namespace KeeFetch.Settings
             ConfigureCheckBox(chkPrefixUrls, "chkPrefixUrls", "&Add https:// to URLs that have no scheme", "Automatically prefix URLs", 0);
             ConfigureCheckBox(chkUseTitleField, "chkUseTitleField", "&Guess a web address from the entry title when the URL is empty", "Use title fallback", 1);
             ConfigureCheckBox(chkSkipExistingIcons, "chkSkipExistingIcons", "S&kip entries that already have a custom icon when downloading a group or the database", "Skip existing custom icons", 2);
-            ConfigureCheckBox(chkAutoSave, "chkAutoSave", "Save the &database after icons are applied", "Save database after download", 3);
+            ConfigureCheckBox(chkReviewFirst, "chkReviewFirst", "&Review first: choose which icons to apply after downloading", "Review first", 3);
+            ConfigureCheckBox(chkAutoSave, "chkAutoSave", "Save the &database after icons are applied", "Save database after download", 4);
 
             lblTitleFieldHint.Name = "lblTitleFieldHint";
             lblTitleFieldHint.Text = "A guessed address such as mybank.com may be sent to the profile's icon services.";
@@ -101,7 +105,7 @@ namespace KeeFetch.Settings
             sizePanel.WrapContents = false;
             sizePanel.Anchor = AnchorStyles.Left;
             sizePanel.Margin = new Padding(0, 8, 0, 4);
-            sizePanel.TabIndex = 4;
+            sizePanel.TabIndex = 5;
             sizePanel.Controls.Add(numMaxIconSize);
             sizePanel.Controls.Add(lblPixels);
 
@@ -114,7 +118,7 @@ namespace KeeFetch.Settings
             txtIconNamePrefix.Name = "txtIconNamePrefix";
             txtIconNamePrefix.AccessibleName = "Icon name prefix";
             txtIconNamePrefix.Anchor = AnchorStyles.Left | AnchorStyles.Right;
-            txtIconNamePrefix.TabIndex = 5;
+            txtIconNamePrefix.TabIndex = 6;
             txtIconNamePrefix.Margin = new Padding(0, 8, 0, 4);
 
             layout.Controls.Add(lblHeading, 0, 0);
@@ -122,11 +126,12 @@ namespace KeeFetch.Settings
             layout.Controls.Add(chkUseTitleField, 0, 2);
             layout.Controls.Add(lblTitleFieldHint, 0, 3);
             layout.Controls.Add(chkSkipExistingIcons, 0, 4);
-            layout.Controls.Add(chkAutoSave, 0, 5);
-            layout.Controls.Add(lblMaxIconSize, 0, 6);
-            layout.Controls.Add(sizePanel, 1, 6);
-            layout.Controls.Add(lblIconNamePrefix, 0, 7);
-            layout.Controls.Add(txtIconNamePrefix, 1, 7);
+            layout.Controls.Add(chkReviewFirst, 0, 5);
+            layout.Controls.Add(chkAutoSave, 0, 6);
+            layout.Controls.Add(lblMaxIconSize, 0, 7);
+            layout.Controls.Add(sizePanel, 1, 7);
+            layout.Controls.Add(lblIconNamePrefix, 0, 8);
+            layout.Controls.Add(txtIconNamePrefix, 1, 8);
 
             AutoScaleDimensions = new System.Drawing.SizeF(6F, 13F);
             AutoScaleMode = AutoScaleMode.Font;

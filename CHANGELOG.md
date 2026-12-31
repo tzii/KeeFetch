@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Optional **Review first** in Downloads. Compare icons and their sources before applying only checked entries. Cancel discards the proposals. Undo covers the changes you accepted.
+
 ## [1.4.2] - 2026-12-29
 
 ### Changed

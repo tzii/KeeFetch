@@ -220,11 +220,13 @@ namespace KeeFetch.Tests
         }
 
         [TestMethod]
-        public async Task ResolverProvider_NeverContactsPrivateRedirectTarget()
+        [DataRow(302)]
+        [DataRow(308)]
+        public async Task ResolverProvider_NeverContactsPrivateRedirectTarget(int status)
         {
             var handler = new ScriptedHandler(delegate (Uri hop)
             {
-                var redirect = new HttpResponseMessage(HttpStatusCode.Redirect)
+                var redirect = new HttpResponseMessage((HttpStatusCode)status)
                 {
                     Headers = { Location = new Uri("http://169.254.169.254/latest/meta-data") }
                 };
@@ -280,13 +282,15 @@ namespace KeeFetch.Tests
         }
 
         [TestMethod]
-        public async Task ResolverProvider_StopsAtManualRedirectLimit()
+        [DataRow(302)]
+        [DataRow(308)]
+        public async Task ResolverProvider_StopsAtManualRedirectLimit(int status)
         {
             int hops = 0;
             var handler = new ScriptedHandler(delegate (Uri hop)
             {
                 hops++;
-                return new HttpResponseMessage(HttpStatusCode.Redirect)
+                return new HttpResponseMessage((HttpStatusCode)status)
                 {
                     Headers = { Location = new Uri("https://hop" + hops + ".example.net/icon.png") }
                 };

@@ -40,14 +40,15 @@ namespace KeeFetch
                 { "icon-horse", () => new IconHorseProvider() }
             };
 
+        // HTTP origin keys already normalize scheme and host. Preserve the exact package ID sent to Play.
         private static readonly ConcurrentDictionary<string, CachedIconEntry> DownloadCache =
-            new ConcurrentDictionary<string, CachedIconEntry>(StringComparer.OrdinalIgnoreCase);
+            new ConcurrentDictionary<string, CachedIconEntry>(StringComparer.Ordinal);
 
         private static readonly ConcurrentDictionary<string, CachedNegativeEntry> NegativeDownloadCache =
-            new ConcurrentDictionary<string, CachedNegativeEntry>(StringComparer.OrdinalIgnoreCase);
+            new ConcurrentDictionary<string, CachedNegativeEntry>(StringComparer.Ordinal);
 
         private static readonly ConcurrentDictionary<string, Lazy<Task<FaviconResult>>> InFlightDownloads =
-            new ConcurrentDictionary<string, Lazy<Task<FaviconResult>>>(StringComparer.OrdinalIgnoreCase);
+            new ConcurrentDictionary<string, Lazy<Task<FaviconResult>>>(StringComparer.Ordinal);
 
         private static readonly ConcurrentDictionary<string, SemaphoreSlim> ProviderSemaphores =
             new ConcurrentDictionary<string, SemaphoreSlim>(StringComparer.OrdinalIgnoreCase);
@@ -343,9 +344,9 @@ namespace KeeFetch
         {
             string packageName = AndroidAppMapper.GetPackageName(url);
             if (string.IsNullOrWhiteSpace(packageName))
-                return await DownloadAndroidIconAsync(url, maxSize, timeoutMs, token).ConfigureAwait(false);
+                return await DownloadAndroidIconAsync(url, null, maxSize, timeoutMs, token).ConfigureAwait(false);
 
-            string androidCacheKey = "androidapp://" + packageName.ToLowerInvariant();
+            string androidCacheKey = "androidapp://" + packageName;
             var cached = GetCachedEntryForPolicy(androidCacheKey);
             if (cached != null)
             {
@@ -364,7 +365,7 @@ namespace KeeFetch
             }
 
             var lazyDownload = new Lazy<Task<FaviconResult>>(
-                () => DownloadAndroidIconAsync(url, maxSize, timeoutMs, token),
+                () => DownloadAndroidIconAsync(url, androidCacheKey, maxSize, timeoutMs, token),
                 LazyThreadSafetyMode.ExecutionAndPublication);
             var activeDownload = InFlightDownloads.GetOrAdd(inFlightKey, lazyDownload);
             bool isOwner = ReferenceEquals(activeDownload, lazyDownload);
@@ -385,12 +386,7 @@ namespace KeeFetch
                 }
             }
 
-            if (isOwner && result.Status == FaviconStatus.Success && result.IconData != null)
-            {
-                CacheIcon(androidCacheKey, result.IconData, result.Provider, result.SelectedTier,
-                    result.WasSyntheticFallback, result.DiagnosticsSummary, policyFingerprint);
-            }
-            else if (isOwner && result.Status == FaviconStatus.NotFound && !HasTransientFailureMetric(result))
+            if (isOwner && result.Status == FaviconStatus.NotFound && !HasTransientFailureMetric(result))
             {
                 CacheNegativeResult(inFlightKey, result);
             }
@@ -400,8 +396,8 @@ namespace KeeFetch
                 : BuildCoalescedResult(result, stopwatch.ElapsedMilliseconds);
         }
 
-        private async Task<FaviconResult> DownloadAndroidIconAsync(string url, int maxSize, int timeoutMs,
-            CancellationToken token = default(CancellationToken))
+        private async Task<FaviconResult> DownloadAndroidIconAsync(string url, string androidCacheKey,
+            int maxSize, int timeoutMs, CancellationToken token)
         {
             // One outer clock bounds the complete Android request: the domain
             // resolver phase and any Google Play phase share the policy's single
@@ -424,28 +420,20 @@ namespace KeeFetch
             bool androidStoreSkipped = false;
 
             string hostForResult = resolvedDomain ?? packageName;
-            string cacheKey = null;
 
             if (!string.IsNullOrWhiteSpace(resolvedDomain))
             {
                 Uri domainUri;
                 if (Util.TryParseHttpUri("https://" + resolvedDomain, true, out domainUri))
                 {
-                    cacheKey = Util.GetNormalizedOriginKey(domainUri);
-                    var cached = GetCachedEntryForPolicy(cacheKey);
-                    if (cached != null)
-                    {
-                        var cachedResult = BuildCachedResult(cached, resolvedDomain, cacheKey);
-                        cachedResult.ProviderMetrics = new List<ProviderAttemptMetric>(cachedResult.ProviderMetrics);
-                        return cachedResult;
-                    }
-
+                    // Several packages can share a domain. Only resolver candidates
+                    // are reusable across them; each package needs its own selection.
                     var domainRequest = new IconRequest
                     {
                         OriginalUrl = url,
                         TargetHost = resolvedDomain,
                         TargetOrigin = domainUri.GetLeftPart(UriPartial.Authority),
-                        CacheKey = cacheKey,
+                        CacheKey = Util.GetNormalizedOriginKey(domainUri),
                         TargetPackageName = packageName,
                         MaxIconSize = maxSize,
                         TimeoutMs = timeoutMs,
@@ -493,20 +481,17 @@ namespace KeeFetch
                 }
             }
 
-            if (string.IsNullOrWhiteSpace(cacheKey) && !string.IsNullOrWhiteSpace(packageName))
-                cacheKey = "androidapp://" + packageName.ToLowerInvariant();
-
             var selection = selector.Select(combinedCandidates, attemptedProviders,
                 policy.AllowSyntheticFallbacks);
-            var result = BuildResultFromSelection(selection, hostForResult, cacheKey, maxSize);
-            result.ProviderMetrics = providerMetrics;
-            result.ElapsedMilliseconds = requestStopwatch.ElapsedMilliseconds;
             if (androidStoreSkipped)
             {
-                result.DiagnosticsSummary = string.IsNullOrWhiteSpace(result.DiagnosticsSummary)
+                selection.DiagnosticsSummary = string.IsNullOrWhiteSpace(selection.DiagnosticsSummary)
                     ? "android-store-skipped-budget-exhausted"
-                    : result.DiagnosticsSummary + "; android-store-skipped-budget-exhausted";
+                    : selection.DiagnosticsSummary + "; android-store-skipped-budget-exhausted";
             }
+            var result = BuildResultFromSelection(selection, hostForResult, androidCacheKey, maxSize);
+            result.ProviderMetrics = providerMetrics;
+            result.ElapsedMilliseconds = requestStopwatch.ElapsedMilliseconds;
             return result;
         }
 

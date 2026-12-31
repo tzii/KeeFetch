@@ -231,6 +231,42 @@ namespace KeeFetch.Tests
         }
 
         [TestMethod]
+        [DataRow(302)]
+        [DataRow(308)]
+        public async Task DirectSite_RedirectedManifest_ResolvesIconFromFinalDocument(int status)
+        {
+            var handler = new CountingHandler((req, ct) =>
+            {
+                switch (req.RequestUri.AbsolutePath)
+                {
+                    case "/":
+                        return Task.FromResult(OkText(req, "<head><link rel='manifest' href='/site.webmanifest'></head>"));
+                    case "/site.webmanifest":
+                        var redirect = Status(req, (HttpStatusCode)status);
+                        redirect.Headers.Location = new Uri("/pwa/app.webmanifest", UriKind.Relative);
+                        return Task.FromResult(redirect);
+                    case "/pwa/app.webmanifest":
+                        return Task.FromResult(OkText(req, "{\"icons\":[{\"src\":\"icons/app.png\",\"sizes\":\"192x192\"}]}",
+                            "application/manifest+json"));
+                    case "/pwa/icons/app.png":
+                        return Task.FromResult(OkBytes(req, quadrantPng192));
+                    default:
+                        return Task.FromResult(Status(req, HttpStatusCode.NotFound));
+                }
+            });
+
+            SharedHttp.ReplaceClientForTests(new HttpClient(handler));
+            var config = new Configuration(new AceCustomConfig()) { FetchProfileId = "privacy" };
+            var result = await new FaviconDownloader(config).DownloadAsync("https://redirect.example/");
+
+            Assert.IsTrue(handler.UrlCounts.ContainsKey("https://redirect.example/pwa/app.webmanifest"));
+            Assert.IsTrue(handler.UrlCounts.ContainsKey("https://redirect.example/pwa/icons/app.png"));
+            Assert.IsFalse(handler.UrlCounts.ContainsKey("https://redirect.example/icons/app.png"));
+            Assert.AreEqual(FaviconStatus.Success, result.Status);
+            Assert.AreEqual("Direct Site", result.Provider);
+        }
+
+        [TestMethod]
         public async Task DirectSite_TransportFailureOnOrigin_SkipsWellKnownProbes_WhileHttp403StillProbes()
         {
             var handler = new CountingHandler((req, ct) =>
@@ -291,6 +327,142 @@ namespace KeeFetch.Tests
             Assert.AreEqual(FaviconStatus.Success, freshResult.Status);
             Assert.AreEqual(2, handler.RequestsForHost("www.google.com"),
                 "A fresh downloader instance must not inherit provider-level cache from an earlier instance.");
+        }
+
+        [TestMethod]
+        [DataRow(false)]
+        [DataRow(true)]
+        public async Task AndroidDownload_SharedDomain_IsolatesPackageAndWebResults(bool webFirst)
+        {
+            const string dialer = "androidapp://com.google.android.dialer";
+            const string search = "androidapp://com.google.android.googlequicksearchbox";
+            const string web = "https://google.com/";
+            byte[] siteIcon = LogoPng(64, Color.Transparent);
+            var handler = new CountingHandler((req, ct) =>
+            {
+                var uri = req.RequestUri;
+                if (uri.Host == "google.com" && uri.AbsolutePath == "/favicon.ico")
+                    return Task.FromResult(OkBytes(req, siteIcon));
+                if (uri.Host == "play.google.com")
+                {
+                    string image = uri.Query == "?id=com.google.android.dialer" ? "dialer" : "search";
+                    return Task.FromResult(OkText(req, "<img src='https://play-lh.googleusercontent.com/" + image + "=s128'>"));
+                }
+                if (uri.Host == "play-lh.googleusercontent.com")
+                    return Task.FromResult(OkBytes(req, uri.AbsolutePath == "/dialer=s128" ? quadrantPng192 : quadrantPng64));
+                return Task.FromResult(Status(req, HttpStatusCode.NotFound));
+            });
+
+            SharedHttp.ReplaceClientForTests(new HttpClient(handler));
+            var config = new Configuration(new AceCustomConfig()) { FetchProfileId = "everyday" };
+            var downloader = new FaviconDownloader(config);
+            if (webFirst)
+                Assert.AreEqual("Direct Site", (await downloader.DownloadAsync(web)).Provider);
+
+            var first = await downloader.DownloadAsync(dialer);
+            var second = await downloader.DownloadAsync(search);
+            var site = await downloader.DownloadAsync(web);
+            var repeated = await downloader.DownloadAsync(dialer + "/activity");
+
+            Assert.AreEqual(2, handler.RequestsForHost("play.google.com"));
+            Assert.AreEqual("Google Play", first.Provider);
+            Assert.AreEqual("Google Play", second.Provider);
+            Assert.AreEqual("Direct Site", site.Provider);
+            Assert.AreEqual(dialer, first.CacheKey);
+            Assert.AreEqual(search, second.CacheKey);
+            Assert.AreEqual("https://google.com:443", site.CacheKey);
+            CollectionAssert.AreNotEqual(first.IconData, second.IconData);
+            CollectionAssert.AreNotEqual(first.IconData, site.IconData);
+            CollectionAssert.AreNotEqual(second.IconData, site.IconData);
+            CollectionAssert.AreEqual(first.IconData, repeated.IconData);
+            Assert.AreEqual("Cache", repeated.ProviderMetrics.Single().ProviderName);
+        }
+
+        [TestMethod]
+        public async Task AndroidDownload_PackageCaseSeparatesInFlightAndCachedIcons()
+        {
+            const string upper = "androidapp://com.example.App";
+            const string lower = "androidapp://com.example.app";
+            var gate = new TaskCompletionSource<bool>();
+            var handler = new CountingHandler(async (req, ct) =>
+            {
+                var uri = req.RequestUri;
+                if (uri.Host == "play.google.com")
+                {
+                    await gate.Task.ConfigureAwait(false);
+                    string image = uri.Query == "?id=com.example.App" ? "upper" : "lower";
+                    return OkText(req, "<img src='https://play-lh.googleusercontent.com/" + image + "=s128'>");
+                }
+                if (uri.Host == "play-lh.googleusercontent.com")
+                    return OkBytes(req, uri.AbsolutePath == "/upper=s128" ? quadrantPng192 : quadrantPng64);
+                return Status(req, HttpStatusCode.NotFound);
+            });
+            SharedHttp.ReplaceClientForTests(new HttpClient(handler));
+            var config = new Configuration(new AceCustomConfig()) { FetchProfileId = "everyday" };
+            var downloader = new FaviconDownloader(config);
+            var first = downloader.DownloadAsync(upper);
+            var second = downloader.DownloadAsync(lower);
+            var same = downloader.DownloadAsync("ANDROIDAPP://com.example.App/activity");
+            gate.SetResult(true);
+            var results = await Task.WhenAll(first, second, same);
+            Assert.AreEqual(2, handler.RequestsForHost("play.google.com"));
+            Assert.AreEqual(upper, results[0].CacheKey);
+            Assert.AreEqual(lower, results[1].CacheKey);
+            Assert.AreEqual("Google Play", results[0].Provider);
+            Assert.AreEqual("Google Play", results[1].Provider);
+            CollectionAssert.AreNotEqual(results[0].IconData, results[1].IconData);
+            CollectionAssert.AreEqual(results[0].IconData, results[2].IconData);
+            CollectionAssert.AreEqual(results[0].IconData, (await downloader.DownloadAsync(upper)).IconData);
+            CollectionAssert.AreEqual(results[1].IconData, (await downloader.DownloadAsync(lower)).IconData);
+            Assert.AreEqual(2, handler.RequestsForHost("play.google.com"));
+        }
+
+        [TestMethod]
+        public async Task AndroidDownload_PackageCaseSeparatesNegativeResults()
+        {
+            var handler = new CountingHandler((req, ct) =>
+            {
+                var uri = req.RequestUri;
+                if (uri.Host == "play.google.com" && uri.Query == "?id=com.example.app")
+                    return Task.FromResult(OkText(req, "<img src='https://play-lh.googleusercontent.com/lower=s128'>"));
+                if (uri.Host == "play-lh.googleusercontent.com")
+                    return Task.FromResult(OkBytes(req, quadrantPng192));
+                return Task.FromResult(Status(req, HttpStatusCode.NotFound));
+            });
+            SharedHttp.ReplaceClientForTests(new HttpClient(handler));
+            var config = new Configuration(new AceCustomConfig()) { FetchProfileId = "everyday" };
+            var downloader = new FaviconDownloader(config);
+            Assert.AreEqual(FaviconStatus.NotFound, (await downloader.DownloadAsync("androidapp://com.example.App")).Status);
+            Assert.AreEqual(FaviconStatus.Success, (await downloader.DownloadAsync("androidapp://com.example.app")).Status);
+            Assert.AreEqual(FaviconStatus.NotFound, (await downloader.DownloadAsync("androidapp://com.example.App/activity")).Status);
+            Assert.AreEqual(2, handler.RequestsForHost("play.google.com"));
+        }
+
+        [TestMethod]
+        public async Task BatchDialog_GroupsByExactPackageCaseButNormalizesWebOrigins()
+        {
+            var handler = new CountingHandler((req, ct) => Task.FromResult(Status(req, HttpStatusCode.NotFound)));
+            SharedHttp.ReplaceClientForTests(new HttpClient(handler));
+            var db = new PwDatabase();
+            db.New(new IOConnectionInfo(), new CompositeKey());
+            string[] urls = {
+                "androidapp://com.example.App", "androidapp://com.example.app",
+                "ANDROIDAPP://com.example.App/activity", "https://Web.Example/one", "https://web.example/two"
+            };
+            var entries = urls.Select(url =>
+            {
+                var entry = new PwEntry(true, true);
+                entry.Strings.Set(PwDefs.UrlField, new ProtectedString(false, url));
+                db.RootGroup.AddEntry(entry, true);
+                return entry;
+            }).ToArray();
+            var config = new Configuration(new AceCustomConfig()) { FetchProfileId = "everyday" };
+            var dialog = new FaviconDialog(null, config, entries, false);
+            typeof(FaviconDialog).GetMethod("ResetRunState", BindingFlags.Instance | BindingFlags.NonPublic)
+                .Invoke(dialog, null);
+            await dialog.DoWork(db, CancellationToken.None);
+            Assert.AreEqual(2, handler.RequestsForHost("play.google.com"));
+            Assert.AreEqual(1, handler.UrlCounts["https://web.example/"]);
         }
 
         [TestMethod]

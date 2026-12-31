@@ -794,7 +794,7 @@ namespace KeeFetch
             return new ProviderLookupOutcome(storedList, providerOutcome, true);
         }
 
-        private static IconCandidate CloneCandidate(IconCandidate source)
+        private static IconCandidate CloneCandidate(IconCandidate source, bool includeImages = true)
         {
             if (source == null)
                 return null;
@@ -805,8 +805,8 @@ namespace KeeFetch
                 TargetHost = source.TargetHost,
                 SourceUrl = source.SourceUrl,
                 Tier = source.Tier,
-                RawData = source.RawData,
-                NormalizedPngData = source.NormalizedPngData,
+                RawData = includeImages ? source.RawData : null,
+                NormalizedPngData = includeImages ? source.NormalizedPngData : null,
                 OriginalFormat = source.OriginalFormat,
                 Width = source.Width,
                 Height = source.Height,
@@ -1059,8 +1059,10 @@ namespace KeeFetch
                 AttemptedProviders = result.AttemptedProviders != null
                     ? result.AttemptedProviders.ToList()
                     : new List<string>(),
+                // A miss only needs rejection metadata for diagnostics. Keeping
+                // the rejected payloads here would bypass the review budget.
                 RejectedCandidates = result.RejectedCandidates != null
-                    ? result.RejectedCandidates.ToList()
+                    ? result.RejectedCandidates.Select(c => CloneCandidate(c, false)).ToList()
                     : new List<IconCandidate>()
             };
         }

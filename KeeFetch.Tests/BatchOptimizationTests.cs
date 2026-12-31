@@ -300,6 +300,32 @@ namespace KeeFetch.Tests
         }
 
         [TestMethod]
+        public async Task ReviewMissKeepsRejectionEvidenceWithoutCachingImagePayloads()
+        {
+            var handler = new CountingHandler((req, ct) =>
+            {
+                if (req.RequestUri.AbsolutePath == "/")
+                    return Task.FromResult(OkText(req, "<link rel='icon' href='/only.svg'>"));
+                if (req.RequestUri.AbsolutePath == "/only.svg")
+                    return Task.FromResult(OkText(req, "<svg></svg>", "image/svg+xml"));
+                return Task.FromResult(Status(req, HttpStatusCode.NotFound));
+            });
+            SharedHttp.ReplaceClientForTests(new HttpClient(handler));
+            var config = new Configuration(new AceCustomConfig()) { FetchProfileId = "privacy", ReviewFirst = true };
+            var downloader = new FaviconDownloader(config);
+            const string address = "https://svg-only.example";
+            var first = await downloader.DownloadAsync(address);
+            Assert.AreEqual(FaviconStatus.NotFound, first.Status);
+            Assert.IsNotNull(first.RejectedCandidates.Single().RawData);
+            var cached = await downloader.DownloadAsync(address);
+            StringAssert.Contains(cached.DiagnosticsSummary, "negative-cache-hit");
+            var rejected = cached.RejectedCandidates.Single();
+            StringAssert.Contains(rejected.Notes, "SVG");
+            Assert.IsNull(rejected.RawData);
+            Assert.IsNull(rejected.NormalizedPngData);
+        }
+
+        [TestMethod]
         public async Task ReviewDoesNotRetainRawProviderImagesAfterStagingWinners()
         {
             var handler = new CountingHandler((req, ct) => Task.FromResult(
